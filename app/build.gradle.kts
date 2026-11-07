@@ -7,15 +7,16 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
-// Configuración INTERNA (no se ve en la app). Se cambia en local.properties:
-//   apiBaseUrl=http://192.168.1.20:8000/api/v1/   dirección del servidor Laravel (en el emulador, 10.0.2.2 es la PC)
-//   demoMode=false                                 true = datos de demostración, sin servidor
+// Configuración INTERNA (no se ve en la app). Por defecto la app usa el SERVIDOR REAL, sin tocar nada.
+// Solo si se quiere otra cosa, se crea local.properties (no se sube a git) con alguna de estas líneas:
+//   apiBaseUrl=http://10.0.2.2:8000/api/v1/   otro servidor (p. ej. el Laravel local; en el emulador 10.0.2.2 es la PC)
+//   demoMode=true                              datos de demostración, sin servidor
 val localProps = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.exists()) file.inputStream().use { load(it) }
 }
-val apiBaseUrl: String = localProps.getProperty("apiBaseUrl") ?: "http://10.0.2.2:8000/api/v1/"
-val demoMode: Boolean = (localProps.getProperty("demoMode") ?: "true").toBoolean()
+val apiBaseUrl: String = localProps.getProperty("apiBaseUrl") ?: "https://topicos2026.duckdns.org/api/v1/"
+val demoMode: Boolean = (localProps.getProperty("demoMode") ?: "false").toBoolean()
 
 android {
     namespace = "pe.gob.rsu.conductor"

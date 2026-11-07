@@ -25,19 +25,23 @@ El conductor puede:
 ## Cómo ejecutarla
 
 1. Abrir esta carpeta en Android Studio y esperar a que termine la sincronización de Gradle.
-2. Revisar `local.properties` (no se sube a git):
-
-   | Clave | Qué hace |
-   |---|---|
-   | `demoMode=true` | Usa datos de demostración, **no necesita servidor**. Con `false` usa la API real. |
-   | `apiBaseUrl=http://10.0.2.2:8000/api/v1/` | Dirección del sistema web. En el emulador `10.0.2.2` es la PC; en un teléfono real, la IP de la PC en la red Wi-Fi. Es configuración interna: no aparece en la app. |
-
-3. Pulsar **Run ▶**. Para compilar desde la terminal: `gradlew assembleDebug` (el APK queda en
+2. Pulsar **Run ▶**. Para compilar desde la terminal: `gradlew assembleDebug` (el APK queda en
    `app/build/outputs/apk/debug/`).
+
+**No hace falta configurar nada:** la app arranca directamente con el **servidor real**
+(`https://topicos2026.duckdns.org/`), sin demostración. Basta con que el dispositivo tenga internet e ingresar con la
+cuenta de un conductor.
+
+Solo si se quiere otra cosa se crea `local.properties` (no se sube a git) con alguna de estas claves y se vuelve a compilar:
+
+| Clave | Qué hace | Por defecto |
+|---|---|---|
+| `apiBaseUrl=http://10.0.2.2:8000/api/v1/` | Dirección del sistema web. En el emulador `10.0.2.2` es la PC; en un teléfono real, la IP de la PC en la red Wi-Fi. Es configuración interna: no aparece en la app. | `https://topicos2026.duckdns.org/api/v1/` |
+| `demoMode=true` | Usa datos de demostración, **no necesita servidor**. | `false` (servidor real) |
 
 ### Modo demostración
 
-Con `demoMode=true` la app funciona completa sin servidor:
+Con `demoMode=true` (hay que ponerlo en `local.properties`) la app funciona completa sin servidor:
 
 - Cualquier correo válido y cualquier clave sirven (viene precargado `juan.perez@rsu.test`).
 - Al abrir **Hoy** el tercer integrante de la cuadrilla aparece como *Pendiente* y el botón queda bloqueado; unos
@@ -54,7 +58,9 @@ El proyecto Laravel (`nuevo_proyecto`) ya ofrece la API descrita en [`docs/API_C
 
 #### Servidor en línea (el que se usa por defecto)
 
-El sistema está publicado en `https://topicos2026.duckdns.org/`. Para usarlo basta con tener en `local.properties`:
+El sistema está publicado en `https://topicos2026.duckdns.org/` y es el que la app usa **sin configurar nada**
+(`demoMode=false` y `apiBaseUrl=https://topicos2026.duckdns.org/api/v1/` son los valores por defecto). Si en algún momento
+se cambió `local.properties` y se quiere volver a él, se borran esas líneas o se escribe:
 
 ```
 demoMode=false
@@ -79,7 +85,7 @@ Para trabajar con el sistema web en esta PC, en lugar del servidor en línea:
    php artisan serve --port=8001
    ```
 
-3. En `local.properties` poner `demoMode=false` y `apiBaseUrl=http://127.0.0.1:8001/api/v1/`. Volver a compilar.
+3. En `local.properties` poner `apiBaseUrl=http://127.0.0.1:8001/api/v1/` (el modo demostración ya viene desactivado). Volver a compilar.
 4. **Conectar el dispositivo con la PC**: ejecutar `conectar-dispositivos.bat` (doble clic) con el teléfono conectado por
    USB —depuración USB activada— o con el emulador encendido. Crea un túnel (`adb reverse tcp:8001 tcp:8001`) para que el
    `127.0.0.1:8001` del dispositivo llegue al servidor de la PC. No depende del Wi-Fi, del firewall ni de una VPN. Hay que
