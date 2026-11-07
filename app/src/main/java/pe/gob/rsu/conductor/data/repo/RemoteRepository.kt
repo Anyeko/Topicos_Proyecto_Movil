@@ -1,0 +1,84 @@
+package pe.gob.rsu.conductor.data.repo
+
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import pe.gob.rsu.conductor.data.api.ApiClient
+import pe.gob.rsu.conductor.data.api.RsuApi
+import pe.gob.rsu.conductor.data.model.Driver
+import pe.gob.rsu.conductor.data.model.FinishRequest
+import pe.gob.rsu.conductor.data.model.HistoryResponse
+import pe.gob.rsu.conductor.data.model.LoginRequest
+import pe.gob.rsu.conductor.data.model.PointsRequest
+import pe.gob.rsu.conductor.data.model.Programming
+import pe.gob.rsu.conductor.data.model.Tour
+import pe.gob.rsu.conductor.data.model.TourDetail
+import pe.gob.rsu.conductor.data.model.TrackPoint
+import pe.gob.rsu.conductor.data.session.SessionStorage
+import retrofit2.HttpException
+import java.io.IOException
+import java.time.YearMonth
+
+/** Repositorio que habla con el servidor Laravel del sistema. */
+class RemoteRepository(private val api: RsuApi, private val session: SessionStorage) : DriverRepository {
+
+    override suspend fun login(email: String, password: String): Driver {
+        val response = call { api.login(LoginRequest(email.trim(), password)) }
+        session.save(response.token, response.driver)
+        return response.driver
+    }
+
+    override suspend fun logout() {
+        runCatching { api.logout() }
+        session.clear()
+    }
+
+    override suspend fun upcoming(): List<Programming> = call { api.upcoming().data }
+
+    override suspend fun today(): Programming? = call { api.today().data }
+
+    override suspend fun startTour(programmingId: Long): Tour = call { api.startTour(programmingId).data }
+
+    override suspend fun sendPoints(tourId: Long, points: List<TrackPoint>) {
+        call { api.sendPoints(tourId, PointsRequest(points)) }
+    }
+
+    override suspend fun finishTour(tourId: Long, observation: String): Tour =
+        call { api.finishTour(tourId, FinishRequest(observation.trim())).data }
+
+    override suspend fun history(month: YearMonth): HistoryResponse = call { api.history(month.toString()) }
+
+    override suspend fun tourDetail(tourId: Long): TourDetail = call { api.tourDetail(tourId).data }
+
+    /** Ejecuta una llamada y convierte los fallos de red o del servidor en un mensaje entendible. */
+    private suspend fun <T> call(block: suspend () -> T): T = try {
+        block()
+    } catch (e: HttpException) {
+        throw ApiException(messageOf(e), e.code())
+    } catch (e: IOException) {
+        throw ApiException("No se pudo conectar con el sistema. Revise su conexión a internet e intente de nuevo.")
+    } catch (e: SerializationException) {
+        // Una respuesta que la app no entiende nunca debe cerrarla: se avisa como cualquier otro error.
+        throw ApiException("El sistema respondió algo que la app no entiende. Intente de nuevo o avise a soporte.")
+    }
+
+    /** Laravel responde {"message": "..."} y, en validaciones, {"errors": {"campo": ["..."]}}. */
+    private fun messageOf(e: HttpException): String {
+        val body = runCatching { e.response()?.errorBody()?.string() }.getOrNull()
+        val parsed = body?.let { runCatching { ApiClient.json.parseToJsonElement(it).jsonObject }.getOrNull() }
+        val firstError = parsed?.get("errors")?.let { it as? JsonObject }?.values?.firstOrNull()
+            ?.let { runCatching { (it as kotlinx.serialization.json.JsonArray).first().jsonPrimitive.content }.getOrNull() }
+        val message = (parsed?.get("message") as? JsonPrimitive)?.contentOrNull
+        return firstError ?: message ?: when (e.code()) {
+            401 -> "Su sesión terminó. Ingrese de nuevo."
+            403 -> "No tiene permiso para realizar esta acción."
+            404 -> "No se encontró lo que busca."
+            422 -> "Los datos enviados no son válidos."
+            429 -> "Demasiados intentos. Espere un momento."
+            else -> "El sistema no pudo atender la solicitud (${e.code()})."
+        }
+    }
+}

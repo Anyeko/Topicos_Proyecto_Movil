@@ -1,0 +1,8 @@
+# Texto normalizado; los scripts de Gradle conservan su salto de línea para funcionar en cualquier sistema.
+* text=auto
+gradlew text eol=lf
+*.bat text eol=crlf
+*.jar binary
+*.png binary
+*.jpg binary
+*.ttf binary
