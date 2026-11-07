@@ -15,6 +15,7 @@ import pe.gob.rsu.conductor.data.model.FinishRequest
 import pe.gob.rsu.conductor.data.model.LoginRequest
 import pe.gob.rsu.conductor.data.model.Presence
 import pe.gob.rsu.conductor.data.model.Programming
+import pe.gob.rsu.conductor.data.model.Zone
 
 class ModelsTest {
     private val json = ApiClient.json
@@ -75,6 +76,28 @@ class ModelsTest {
         assertFalse(p.isFinished)
         assertFalse(p.isRescheduled)
         assertEquals(2026, p.localDate.year)
+    }
+
+    @Test
+    fun `la zona trae su perimetro como pares de latitud y longitud`() {
+        val zone = json.decodeFromString<Zone>(
+            """{"id":1,"name":"Zona 7","place":"JLO","polygon":[[-6.78,-79.85],[-6.78,-79.84],[-6.79,-79.845]]}""",
+        )
+        assertEquals(3, zone.outline.size)
+        assertEquals(-6.78 to -79.85, zone.outline.first())
+        assertEquals(-6.79 to -79.845, zone.outline.last())
+    }
+
+    @Test
+    fun `una zona sin perimetro (listados o sin dibujar) queda con el contorno vacio`() {
+        assertTrue(json.decodeFromString<Zone>("""{"id":1,"name":"Z"}""").outline.isEmpty())
+        assertTrue(json.decodeFromString<Zone>("""{"id":1,"name":"Z","polygon":[]}""").outline.isEmpty())
+    }
+
+    @Test
+    fun `el contorno ignora los puntos mal formados`() {
+        val zone = json.decodeFromString<Zone>("""{"id":1,"name":"Z","polygon":[[-6.78,-79.85],[1.0],[],[-6.79,-79.84]]}""")
+        assertEquals(listOf(-6.78 to -79.85, -6.79 to -79.84), zone.outline)
     }
 
     @Test

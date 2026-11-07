@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
@@ -17,6 +18,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import pe.gob.rsu.conductor.MainActivity
 import pe.gob.rsu.conductor.R
@@ -54,10 +58,28 @@ class TrackingService : Service() {
         }
 
         val container = (application as RsuApp).container
+        val source = container.locationSource
         job = scope.launch {
-            container.locationSource.updates(INTERVAL_MS).collect { point ->
-                container.tracking.onPoint(point)
-                if (container.tracking.shouldFlush()) container.tracking.flush()
+            // Cada pocos segundos revisa si la ubicación del teléfono sigue encendida, para avisarlo en pantalla.
+            launch {
+                while (isActive) {
+                    container.tracking.setLocationEnabled(source.enabled())
+                    delay(SETTINGS_CHECK_MS)
+                }
+            }
+
+            // Si la fuente falla (por ejemplo, sin permiso) se avisa en pantalla y se reintenta más tarde.
+            while (isActive) {
+                source.updates(INTERVAL_MS)
+                    .catch { e ->
+                        Log.w(TAG, "No se pudo leer la ubicación: ${e.message}")
+                        container.tracking.reportSourceFailure()
+                    }
+                    .collect { point ->
+                        container.tracking.onPoint(point)
+                        if (container.tracking.shouldFlush()) container.tracking.flush()
+                    }
+                delay(RETRY_MS)
             }
         }
     }
@@ -103,6 +125,9 @@ class TrackingService : Service() {
 
     companion object {
         const val INTERVAL_MS = 5_000L
+        private const val TAG = "RsuGps"
+        private const val SETTINGS_CHECK_MS = 3_000L
+        private const val RETRY_MS = 10_000L
         private const val CHANNEL_ID = "recorrido"
         private const val NOTIFICATION_ID = 1001
         private const val ACTION_START = "pe.gob.rsu.conductor.START_TRACKING"

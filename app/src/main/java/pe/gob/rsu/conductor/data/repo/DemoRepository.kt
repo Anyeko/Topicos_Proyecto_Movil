@@ -32,9 +32,9 @@ class DemoRepository(private val session: SessionStore) : DriverRepository {
 
     private val driver = Driver(1, "Juan", "Pérez", "Juan Pérez", "12345678", "juan.perez@rsu.test", "987654321", "Q12345678")
     private val zones = listOf(
-        Zone(1, "Zona Norte", "José Leonardo Ortiz · Chiclayo"),
-        Zone(2, "Zona Centro", "José Leonardo Ortiz · Chiclayo"),
-        Zone(3, "Zona Sur", "José Leonardo Ortiz · Chiclayo"),
+        Zone(1, "Zona Norte", "José Leonardo Ortiz · Chiclayo", DemoRoute.zoneOutline()),
+        Zone(2, "Zona Centro", "José Leonardo Ortiz · Chiclayo", DemoRoute.zoneOutline()),
+        Zone(3, "Zona Sur", "José Leonardo Ortiz · Chiclayo", DemoRoute.zoneOutline()),
     )
     private val vehicles = listOf(Vehicle(1, "Camión 01", "ABC-123"), Vehicle(3, "Camión 03", "DEF-456"), Vehicle(5, "Camión 05", "GHI-789"))
     private val shifts = listOf(Shift(1, "Mañana", "06:00", "14:00"), Shift(2, "Tarde", "14:00", "22:00"), Shift(3, "Noche", "22:00", "06:00"))
@@ -204,6 +204,17 @@ object DemoRoute {
     private const val BASE_LAT = -6.7835
     private const val BASE_LNG = -79.8470
     private const val STEP = 0.00040
+
+    /** Perímetro de las zonas de demostración: un rectángulo que rodea la ruta simulada, como lista de [latitud, longitud]. */
+    fun zoneOutline(): List<List<Double>> {
+        val path = path(rows = 6)
+        val pad = 0.0012
+        val south = path.minOf { it.first } - pad
+        val north = path.maxOf { it.first } + pad
+        val west = path.minOf { it.second } - pad
+        val east = path.maxOf { it.second } + pad
+        return listOf(listOf(south, west), listOf(south, east), listOf(north, east), listOf(north, west))
+    }
 
     fun path(rows: Int = 5): List<Pair<Double, Double>> {
         val corners = mutableListOf(0 to 0)

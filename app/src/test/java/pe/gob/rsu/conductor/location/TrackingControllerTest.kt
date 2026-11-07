@@ -3,6 +3,7 @@ package pe.gob.rsu.conductor.location
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import pe.gob.rsu.conductor.data.model.Driver
@@ -200,6 +201,98 @@ class TrackingControllerTest {
         assertEquals(0, c.state.value.pointsCount)
         assertTrue(c.onPoint(point(1).copy(accuracy = 100f)))
         assertTrue("sin precisión informada también sirve", c.onPoint(point(2).copy(accuracy = null)))
+    }
+
+    @Test
+    fun `una lectura imprecisa se marca en el mapa pero no entra a la ruta ni se envia`() {
+        val c = started()
+        val weak = point(0).copy(accuracy = 250f)
+
+        assertFalse(c.onPoint(weak, nowMillis = t0))
+
+        val s = c.state.value
+        assertEquals("se ve «mi ubicación»", weak, s.fix)
+        assertEquals(GpsStatus.WEAK, s.gps)
+        assertNull("no es un punto de la ruta", s.last)
+        assertEquals(0, s.pointsCount)
+        assertTrue(s.trail.isEmpty())
+        assertFalse(c.shouldFlush())
+
+        // En cuanto llega una lectura precisa, el GPS está bien y la ruta empieza.
+        assertTrue(c.onPoint(point(1), nowMillis = t0 + 5_000))
+        assertEquals(GpsStatus.OK, c.state.value.gps)
+        assertEquals(1, c.state.value.pointsCount)
+        assertEquals(point(1), c.state.value.fix)
+    }
+
+    @Test
+    fun `mientras no llega ninguna lectura el GPS esta buscando`() {
+        val s = started().state.value
+        assertEquals(GpsStatus.SEARCHING, s.gps)
+        assertNull(s.fix)
+        assertTrue(s.zone.isEmpty())
+    }
+
+    @Test
+    fun `un salto ignorado no se marca como mi ubicacion`() {
+        val c = started()
+        repeat(4) { c.onPoint(point(it)) }
+        c.onPoint(staleFix(4))
+        assertEquals(point(3), c.state.value.fix)
+    }
+
+    @Test
+    fun `avisa cuando se apaga la ubicacion y cuando vuelve`() {
+        val c = started()
+
+        c.setLocationEnabled(false)
+        assertEquals(GpsStatus.OFF, c.state.value.gps)
+
+        // Vuelve sin ninguna lectura: se sigue buscando.
+        c.setLocationEnabled(true)
+        assertEquals(GpsStatus.SEARCHING, c.state.value.gps)
+
+        // Con lecturas, vuelve al estado que corresponde a la última.
+        c.onPoint(point(0))
+        c.setLocationEnabled(false)
+        c.setLocationEnabled(true)
+        assertEquals(GpsStatus.OK, c.state.value.gps)
+
+        c.onPoint(point(1).copy(accuracy = 300f))
+        c.setLocationEnabled(false)
+        c.setLocationEnabled(true)
+        assertEquals(GpsStatus.WEAK, c.state.value.gps)
+    }
+
+    @Test
+    fun `encender la ubicacion no tapa un fallo del GPS`() {
+        val c = started()
+        c.reportSourceFailure()
+        c.setLocationEnabled(true)
+        assertEquals(GpsStatus.ERROR, c.state.value.gps)
+        // Y una lectura que llega después lo corrige.
+        c.onPoint(point(0))
+        assertEquals(GpsStatus.OK, c.state.value.gps)
+    }
+
+    @Test
+    fun `sin recorrido activo no se marca ningun fallo del GPS`() {
+        val c = TrackingController(FakeRepository())
+        c.reportSourceFailure()
+        assertEquals(GpsStatus.SEARCHING, c.state.value.gps)
+    }
+
+    @Test
+    fun `guarda la zona del recorrido para dibujarla`() {
+        val zone = listOf(-6.78 to -79.85, -6.78 to -79.84, -6.79 to -79.845)
+        val c = TrackingController(FakeRepository())
+        c.begin(9, 3, "Zona Norte", t0, zone, nowMillis = t0 + 1_000)
+
+        assertEquals(zone, c.state.value.zone)
+        assertEquals(t0 + 1_000, c.state.value.beganAtMillis)
+
+        c.end()
+        assertTrue(c.state.value.zone.isEmpty())
     }
 
     @Test

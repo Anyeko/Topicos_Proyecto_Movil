@@ -69,7 +69,8 @@ dos, primero la que no está finalizada.
 ```json
 {
   "id": 41, "date": "2026-11-07", "status": "programado",
-  "zone": { "id": 1, "name": "Zona Norte", "place": "José Leonardo Ortiz · Chiclayo" },
+  "zone": { "id": 1, "name": "Zona Norte", "place": "José Leonardo Ortiz · Chiclayo",
+            "polygon": [[-6.7800, -79.8500], [-6.7800, -79.8400], [-6.7900, -79.8450]] },
   "vehicle": { "id": 1, "name": "Camión 01", "plate": "ABC-123" },
   "schedule": { "id": 1, "name": "Mañana", "start": "04:00", "end": "12:00" },
   "crew": [
@@ -84,6 +85,9 @@ dos, primero la que no está finalizada.
 ```
 
 - `status`: `programado`, `reprogramado` o `finalizado`.
+- `zone.polygon`: el perímetro de la zona como lista de `[latitud, longitud]`, en el orden en que se dibujó en el panel; la app lo
+  dibuja en el mapa del recorrido. **Solo viene en `/programmings/today` y en el detalle de un recorrido (`GET /tours/{id}`)**;
+  los listados no lo traen (la app lo toma como vacío) y una zona sin dibujar lo trae como `[]`.
 - `crew`: el conductor primero y luego los ayudantes; `you` es `true` solo para quien tiene la sesión.
 - `presence.state`: `in` (la **última marcación presente del día es una entrada**), `out` (la última es una salida) o `none`
   (sin marcas; las ausencias no cuentan). Es la regla del dashboard (`Attendance::presenceOn`). `time` es la hora de esa

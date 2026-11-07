@@ -19,7 +19,9 @@ import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.CopyrightOverlay
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polygon
 import org.osmdroid.views.overlay.Polyline
 import pe.gob.rsu.conductor.R
 
@@ -27,18 +29,25 @@ import pe.gob.rsu.conductor.R
 typealias LatLng = Pair<Double, Double>
 
 /**
- * Mapa de OpenStreetMap (osmdroid, sin llave) con la trayectoria del recorrido, el punto de inicio, el de fin y la
- * ubicación actual. Con [follow] el mapa acompaña a la ubicación actual; con [fitTrail] se ajusta a toda la trayectoria.
+ * Mapa de OpenStreetMap (osmdroid, sin llave) con la zona, la trayectoria del recorrido, el punto de inicio, el de fin y la
+ * ubicación actual. Con [follow] el mapa acompaña a la ubicación actual; con [fitTrail] se ajusta a toda la trayectoria (y a la
+ * zona, si la hay). Cada vez que cambia [zoneFocus] el mapa se ajusta a la zona. [accuracyM] dibuja el error de la ubicación
+ * actual como un círculo. [topPaddingPx] y [bottomPaddingPx] son lo que tapan las tarjetas de arriba y abajo: los ajustes del
+ * mapa (a la zona o a la trayectoria) dejan todo a la vista fuera de ellas.
  */
 @Composable
 fun RouteMap(
     modifier: Modifier = Modifier,
     trail: List<LatLng> = emptyList(),
     current: LatLng? = null,
+    accuracyM: Float? = null,
+    zone: List<LatLng> = emptyList(),
+    zoneFocus: Int = 0,
     showStart: Boolean = false,
     showEnd: Boolean = false,
     follow: Boolean = false,
     fitTrail: Boolean = false,
+    topPaddingPx: Int = 0,
     bottomPaddingPx: Int = 0,
     onUserMoved: () -> Unit = {},
 ) {
@@ -49,9 +58,13 @@ fun RouteMap(
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-            isTilesScaledToDpi = true
+            // Los mosaicos gratuitos de OpenStreetMap son imágenes de 256 px. Escalarlos a la densidad de la pantalla
+            // (isTilesScaledToDpi) los estira 3 veces o más en un teléfono moderno y el mapa se ve borroso; con un factor fijo
+            // más bajo se ven nítidos y los nombres de las calles siguen leyéndose.
+            isTilesScaledToDpi = false
+            setTilesScaleFactor((density * TILE_SCALE_PER_DENSITY).coerceIn(MIN_TILE_SCALE, MAX_TILE_SCALE))
             minZoomLevel = 4.0
-            controller.setZoom(17.0)
+            controller.setZoom(START_ZOOM)
             controller.setCenter(GeoPoint(-6.7775, -79.8401))
         }
     }
@@ -74,6 +87,8 @@ fun RouteMap(
     }
 
     val firstFit = remember { booleanArrayOf(false) }
+    val handledZoneFocus = remember { intArrayOf(0) }
+    val centeredOnMe = remember { booleanArrayOf(false) }
 
     AndroidView(
         factory = {
@@ -87,6 +102,19 @@ fun RouteMap(
         update = { map ->
             map.overlays.clear()
             val points = trail.map { GeoPoint(it.first, it.second) }
+            val zonePoints = zone.map { GeoPoint(it.first, it.second) }
+
+            // La zona va primero para que la ruta y la ubicación se dibujen encima.
+            if (zonePoints.size >= 3) {
+                map.overlays.add(Polygon(map).apply {
+                    setPoints(zonePoints)
+                    fillPaint.color = 0x2616A34A
+                    outlinePaint.color = 0xFF16A34A.toInt()
+                    outlinePaint.strokeWidth = 3f * density
+                    outlinePaint.strokeJoin = Paint.Join.ROUND
+                    infoWindow = null
+                })
+            }
 
             if (points.size >= 2) {
                 map.overlays.add(Polyline(map).apply {
@@ -130,26 +158,88 @@ fun RouteMap(
 
             if (showStart && points.isNotEmpty()) pin(points.first(), R.drawable.ic_pin_start)
             if (showEnd && points.size > 1) pin(points.last(), R.drawable.ic_pin_end)
-            if (current != null) {
-                val here = GeoPoint(current.first, current.second)
-                dot(here, 52, 0x290372AE, 0, AColor.TRANSPARENT)
+            val here = current?.let { GeoPoint(it.first, it.second) }
+            if (here != null) {
+                // El error del GPS se dibuja como un círculo: cuanto más grande, menos confiable es la posición.
+                if (accuracyM != null && accuracyM > MIN_ACCURACY_CIRCLE_M) {
+                    map.overlays.add(Polygon(map).apply {
+                        setPoints(Polygon.pointsAsCircle(here, accuracyM.toDouble().coerceAtMost(MAX_ACCURACY_CIRCLE_M)))
+                        fillPaint.color = 0x1F0372AE
+                        outlinePaint.color = 0x660372AE
+                        outlinePaint.strokeWidth = 1.5f * density
+                        infoWindow = null
+                    })
+                } else {
+                    dot(here, 52, 0x290372AE, 0, AColor.TRANSPARENT)
+                }
                 dot(here, 24, 0xFF0372AE.toInt(), 3, AColor.WHITE)
             }
 
-            when {
-                fitTrail && points.isNotEmpty() -> if (!firstFit[0]) {
-                    firstFit[0] = true
-                    map.post {
-                        if (points.size == 1 || points.all { it == points.first() }) {
-                            map.controller.setCenter(points.first())
-                        } else {
-                            map.zoomToBoundingBox(BoundingBox.fromGeoPoints(points), false, (56 * density).toInt())
+            fun fitTo(all: List<GeoPoint>, animated: Boolean) {
+                map.post {
+                    if (all.size == 1 || all.all { it == all.first() }) {
+                        map.controller.setCenter(all.first())
+                    } else {
+                        var box = BoundingBox.fromGeoPoints(all)
+                        // Lo que tapan las tarjetas de arriba y abajo no cuenta: se amplía el recuadro hacia ese lado para que
+                        // todo quede en la parte visible del mapa.
+                        val covered = topPaddingPx + bottomPaddingPx
+                        val visible = (map.height - covered).toDouble() / map.height
+                        if (covered > 0 && visible > 0.2) {
+                            val extra = box.latitudeSpan * (1 / visible - 1)
+                            box = BoundingBox(
+                                box.latNorth + extra * topPaddingPx / covered, box.lonEast,
+                                box.latSouth - extra * bottomPaddingPx / covered, box.lonWest,
+                            )
                         }
+                        map.zoomToBoundingBox(box, animated, (40 * density).toInt())
                     }
                 }
-                follow && current != null -> map.controller.animateTo(GeoPoint(current.first, current.second))
             }
+
+            when {
+                fitTrail && (points.isNotEmpty() || zonePoints.isNotEmpty()) -> if (!firstFit[0]) {
+                    firstFit[0] = true
+                    fitTo(points + zonePoints, false)
+                }
+                zoneFocus != handledZoneFocus[0] && zonePoints.isNotEmpty() -> {
+                    handledZoneFocus[0] = zoneFocus
+                    fitTo(zonePoints, true)
+                }
+                follow && here != null -> if (!centeredOnMe[0]) {
+                    // La primera vez que se tiene la ubicación se acerca a la calle (antes se veía la zona completa).
+                    centeredOnMe[0] = true
+                    map.controller.setZoom(START_ZOOM)
+                    map.controller.setCenter(here)
+                } else {
+                    map.controller.animateTo(here)
+                }
+            }
+            // Atribución que exige la licencia de OpenStreetMap, por encima de la tarjeta de abajo.
+            map.overlays.add(CopyrightOverlay(context).apply {
+                setCopyrightNotice("© OpenStreetMap contributors")
+                setAlignBottom(true)
+                setAlignRight(false)
+                setTextSize(9)
+                setOffset((8 * density).toInt(), bottomPaddingPx + (4 * density).toInt())
+            })
             map.invalidate()
         },
     )
 }
+
+/** Cuánto se agranda un mosaico de 256 px por cada unidad de densidad de pantalla (en un teléfono de 520 dpi: 1,6 veces). */
+private const val TILE_SCALE_PER_DENSITY = 0.5f
+
+/** Límites de ese factor: por debajo las letras del mapa se vuelven ilegibles y por encima el mapa se ve borroso. */
+private const val MIN_TILE_SCALE = 1.25f
+private const val MAX_TILE_SCALE = 2f
+
+/** Zoom con el que abre el mapa y al que vuelve al encontrar la ubicación (con la escala de arriba, unas pocas calles a la vista). */
+private const val START_ZOOM = 17.4
+
+/** Por debajo de este error (m) no se dibuja el círculo: el punto ya dice todo. */
+private const val MIN_ACCURACY_CIRCLE_M = 8f
+
+/** Un error mayor se dibuja con este radio (m) para que el círculo no tape todo el mapa. */
+private const val MAX_ACCURACY_CIRCLE_M = 3000.0

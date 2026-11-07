@@ -8,7 +8,7 @@ import pe.gob.rsu.conductor.data.repo.DemoRepository
 import pe.gob.rsu.conductor.data.repo.DriverRepository
 import pe.gob.rsu.conductor.data.repo.RemoteRepository
 import pe.gob.rsu.conductor.data.session.SessionStore
-import pe.gob.rsu.conductor.location.FusedLocationSource
+import pe.gob.rsu.conductor.location.DeviceLocationSource
 import pe.gob.rsu.conductor.location.LocationSource
 import pe.gob.rsu.conductor.location.SimulatedLocationSource
 import pe.gob.rsu.conductor.location.TrackingController
@@ -48,7 +48,7 @@ class AppContainer(app: Application) {
         )
     }
 
-    val locationSource: LocationSource = if (BuildConfig.DEMO_MODE) SimulatedLocationSource() else FusedLocationSource(app)
+    val locationSource: LocationSource = if (BuildConfig.DEMO_MODE) SimulatedLocationSource() else DeviceLocationSource(app)
     val tracking = TrackingController(repository)
 
     /** Ya se le ofreció desactivar el ahorro de batería en esta apertura de la app (se vuelve a ofrecer en la siguiente). */

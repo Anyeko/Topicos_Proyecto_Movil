@@ -79,7 +79,12 @@ fun TourDetailScreen(tourId: Long, onBack: () -> Unit, onOpenMap: () -> Unit) {
                 EmptyState(Icons.Rounded.Route, "No se pudo cargar el recorrido", s.error ?: "Intente de nuevo.", Modifier.align(Alignment.Center))
             }
             else -> {
-                RouteMap(Modifier.fillMaxWidth().height(330.dp), trail = detail.trail(), showStart = true, showEnd = true, fitTrail = true)
+                // La tarjeta de abajo sube sobre el mapa 34 dp: la ruta se encuadra y la atribución se coloca por encima de ella.
+                val cardOverlapPx = (34 * LocalContext.current.resources.displayMetrics.density).toInt()
+                RouteMap(
+                    Modifier.fillMaxWidth().height(330.dp), trail = detail.trail(), zone = detail.zone.outline,
+                    showStart = true, showEnd = true, fitTrail = true, bottomPaddingPx = cardOverlapPx,
+                )
                 Column(
                     Modifier.fillMaxSize().padding(top = 296.dp).shadow(14.dp, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                         .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(Color.White)
@@ -205,7 +210,10 @@ fun TourMapScreen(tourId: Long, onBack: () -> Unit) {
     val vm = appViewModel(key = "tourmap_$tourId") { TourDetailViewModel(it, tourId) }
     val s by vm.state.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize()) {
-        RouteMap(Modifier.fillMaxSize(), trail = s.detail?.trail().orEmpty(), showStart = true, showEnd = true, fitTrail = true)
+        RouteMap(
+            Modifier.fillMaxSize(), trail = s.detail?.trail().orEmpty(), zone = s.detail?.zone?.outline.orEmpty(),
+            showStart = true, showEnd = true, fitTrail = true,
+        )
         Box(
             Modifier.statusBarsPadding().padding(start = 14.dp, top = 8.dp).size(44.dp).shadow(6.dp, CircleShape).clip(CircleShape)
                 .background(Color.White).clickable(onClick = onBack),

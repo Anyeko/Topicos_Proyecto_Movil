@@ -96,7 +96,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         if (autoResumed) return
         autoResumed = true
         if (!container.tracking.state.value.active) {
-            container.tracking.begin(tour.id, today.id, today.zone.name, Fmt.millis(tour.startedAt))
+            container.tracking.begin(tour.id, today.id, today.zone.name, Fmt.millis(tour.startedAt), today.zone.outline)
         }
         _events.emit(HomeEvent.TourStarted(today.zone.name))
     }
@@ -106,7 +106,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         val today = _state.value.today ?: return
         val tour = today.activeTour ?: return
         if (!container.tracking.state.value.active) {
-            container.tracking.begin(tour.id, today.id, today.zone.name, Fmt.millis(tour.startedAt))
+            container.tracking.begin(tour.id, today.id, today.zone.name, Fmt.millis(tour.startedAt), today.zone.outline)
         }
         _events.tryEmit(HomeEvent.TourStarted(today.zone.name))
     }
@@ -147,7 +147,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                 val tour = container.repository.startTour(today.id)
                 val startedAt = Fmt.millis(tour.startedAt)
                 container.session.saveActiveTour(ActiveTour(tour.id, today.id, startedAt, today.zone.name))
-                container.tracking.begin(tour.id, today.id, today.zone.name, startedAt)
+                container.tracking.begin(tour.id, today.id, today.zone.name, startedAt, today.zone.outline)
                 _state.update { it.copy(starting = false) }
                 _events.emit(HomeEvent.TourStarted(today.zone.name))
             } catch (e: ApiException) {

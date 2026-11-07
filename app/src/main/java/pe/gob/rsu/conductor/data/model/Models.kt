@@ -35,8 +35,16 @@ data class Driver(
     val firstName: String get() = name.trim().substringBefore(' ')
 }
 
+/**
+ * Zona de recolección. [polygon] es su perímetro como lista de [latitud, longitud]: solo lo traen «hoy» y el detalle de un
+ * recorrido (en los listados viene vacío) y una zona sin dibujar tampoco lo tiene.
+ */
 @Serializable
-data class Zone(val id: Long, val name: String, val place: String? = null)
+data class Zone(val id: Long, val name: String, val place: String? = null, val polygon: List<List<Double>> = emptyList()) {
+    /** Perímetro como pares (latitud, longitud) listos para el mapa; ignora los puntos mal formados. */
+    val outline: List<Pair<Double, Double>>
+        get() = polygon.filter { it.size >= 2 }.map { it[0] to it[1] }
+}
 
 @Serializable
 data class Vehicle(val id: Long, val name: String, val plate: String)

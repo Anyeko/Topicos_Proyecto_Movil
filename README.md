@@ -10,8 +10,10 @@ El conductor puede:
 - Ver su **programación de hoy**: zona, vehículo, turno y cuadrilla con la asistencia de cada persona.
 - **Iniciar el recorrido** cuando todo el personal ya marcó asistencia (si falta alguien, el botón queda bloqueado y
   explica el motivo).
-- Durante el recorrido, ver el **mapa en vivo** (OpenStreetMap) mientras la app registra su posición cada 5 segundos,
-  incluso con la pantalla apagada (servicio en primer plano con notificación).
+- Durante el recorrido, ver el **mapa en vivo** (OpenStreetMap) con **su ubicación** y la **zona marcada** (botón «Ver la zona
+  completa») mientras la app registra su posición cada 5 segundos, incluso con la pantalla apagada (servicio en primer plano
+  con notificación). El panel de abajo se **minimiza** (tocando o arrastrando el asa) para ver el mapa completo, y avisa cuando
+  el GPS está apagado, la señal es débil o se perdió.
 - **Finalizar el recorrido** escribiendo una observación obligatoria (hay frases rápidas) y confirmando.
 - Consultar **Mis programaciones** (por semana o mes), su **Historial** con KPIs y el **detalle** de cada recorrido con
   la ruta dibujada y el acceso a Google Maps.
@@ -103,6 +105,12 @@ En el emulador, el GPS se controla con *Extended controls → Location* (o `adb 
 ignora las lecturas muy imprecisas y los saltos imposibles del GPS (por ejemplo, la posición que a veces entrega primero el
 emulador) y el servidor los vuelve a descartar al finalizar el recorrido.
 
+**Cómo obtiene la ubicación**: pide las posiciones a Google Play Services; si este falla o no entrega nada en 10 s, pide también
+el GPS y la red directamente al sistema. Toda lectura se marca en el mapa como «mi ubicación» (con un círculo que muestra su
+error), pero solo las de menos de 100 m de error entran a la ruta: con señal débil el recorrido muestra «Señal débil (±N m)»
+en lugar de quedarse «buscando». Para ver qué decide, filtrar el registro por la etiqueta `RsuGps`:
+`adb logcat -s RsuGps`.
+
 ## Permisos
 
 | Permiso | Para qué |
@@ -136,6 +144,12 @@ app/src/main/java/pe/gob/rsu/conductor/
 
 Arquitectura: Jetpack Compose + ViewModel + flujos (`StateFlow`), inyección manual de dependencias. El mapa usa
 osmdroid (OpenStreetMap, sin clave de API); «Abrir en Google Maps» lanza un intent externo.
+
+**Nitidez del mapa**: los mosaicos gratuitos de OpenStreetMap son imágenes de 256 px sin versión de alta resolución. Escalarlos
+a la densidad de la pantalla los estiraba más de 3 veces en un teléfono moderno y el mapa se veía borroso, así que
+`RouteMap.kt` usa un factor fijo más bajo (`TILE_SCALE_PER_DENSITY`): más nítido y con los nombres de las calles legibles. Para
+una nitidez total haría falta un proveedor de mosaicos de 512 px con clave de API (MapTiler, Stadia, etc.): CARTO, que antes
+era gratuito, ya la exige.
 
 ## Pruebas
 
