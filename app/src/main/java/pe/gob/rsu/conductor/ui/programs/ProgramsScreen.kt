@@ -77,7 +77,7 @@ fun ProgramsScreen(onGoToday: () -> Unit) {
                     ProgramFilter.entries.forEach { f ->
                         val on = f == s.filter
                         Box(
-                            Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (on) Color.White else Color.Transparent)
+                            Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (on) RsuColors.Surface else Color.Transparent)
                                 .clickable { vm.setFilter(f) }.padding(vertical = 9.dp),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -116,7 +116,7 @@ fun ProgramsScreen(onGoToday: () -> Unit) {
         ModalBottomSheet(
             onDismissRequest = { vm.select(null) },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = Color.White,
+            containerColor = RsuColors.Surface,
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         ) {
             ProgramDetail(p, onGoToday = { vm.select(null); onGoToday() })
@@ -131,7 +131,7 @@ private fun ProgramCard(p: Programming, onClick: () -> Unit) {
         Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(
                 Modifier.size(width = 58.dp, height = 68.dp).clip(RoundedCornerShape(16.dp))
-                    .background(Brush.linearGradient(listOf(RsuColors.Brand700, RsuColors.Brand))),
+                    .background(Brush.linearGradient(listOf(RsuColors.BrandDeep, RsuColors.Brand))),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
             ) {
                 T(Fmt.weekdayShort(p.localDate), 11, FontWeight.ExtraBold, Color.White.copy(alpha = 0.85f), lineHeight = 13)

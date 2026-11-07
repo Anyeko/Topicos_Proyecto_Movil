@@ -107,7 +107,7 @@ private fun Kpi(value: String, label: String, color: Color, modifier: Modifier) 
 private fun FilterChip(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector?, onClick: () -> Unit) {
     val shape = RoundedCornerShape(50)
     Row(
-        Modifier.clip(shape).background(Color.White).border(1.dp, RsuColors.FieldLine, shape).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+        Modifier.clip(shape).background(RsuColors.Surface).border(1.dp, RsuColors.FieldLine, shape).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) Icon(icon, null, tint = RsuColors.Brand700, modifier = Modifier.size(14.dp))
@@ -121,7 +121,7 @@ private fun MonthChip(selected: java.time.YearMonth, months: List<java.time.Year
     var open by remember { mutableStateOf(false) }
     Box {
         FilterChip(Fmt.monthYear(selected), Icons.Rounded.CalendarMonth) { open = true }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = Color.White) {
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = RsuColors.Surface) {
             months.forEach { m ->
                 DropdownMenuItem(text = { T(Fmt.monthYear(m), 14, FontWeight.Bold) }, onClick = { open = false; onSelect(m) })
             }
@@ -134,7 +134,7 @@ private fun ZoneChip(selected: String?, zones: List<String>, onSelect: (String?)
     var open by remember { mutableStateOf(false) }
     Box {
         FilterChip(selected ?: "Todas las zonas", null) { open = true }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = Color.White) {
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = RsuColors.Surface) {
             DropdownMenuItem(text = { T("Todas las zonas", 14, FontWeight.Bold) }, onClick = { open = false; onSelect(null) })
             zones.forEach { z ->
                 DropdownMenuItem(text = { T(z, 14, FontWeight.Bold) }, onClick = { open = false; onSelect(z) })

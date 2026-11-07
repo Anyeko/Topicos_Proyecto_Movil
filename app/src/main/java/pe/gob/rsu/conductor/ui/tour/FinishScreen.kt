@@ -194,7 +194,7 @@ fun FinishScreen(onBack: () -> Unit, onDone: () -> Unit) {
                         placeholder = { T("Ingrese una observación…", 14, FontWeight.Medium, RsuColors.Soft) },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = RsuColors.Brand, unfocusedBorderColor = RsuColors.FieldLine,
-                            focusedContainerColor = Color.White, unfocusedContainerColor = Color.White, cursorColor = RsuColors.Brand,
+                            focusedContainerColor = RsuColors.Surface, unfocusedContainerColor = RsuColors.Surface, cursorColor = RsuColors.Brand,
                             focusedTextColor = RsuColors.Ink, unfocusedTextColor = RsuColors.Ink,
                         ),
                     )
@@ -203,7 +203,7 @@ fun FinishScreen(onBack: () -> Unit, onDone: () -> Unit) {
                         PHRASES.forEach { phrase ->
                             val shape = RoundedCornerShape(50)
                             Box(
-                                Modifier.clip(shape).background(Color.White).border(1.dp, RsuColors.FieldLine, shape)
+                                Modifier.clip(shape).background(RsuColors.Surface).border(1.dp, RsuColors.FieldLine, shape)
                                     .clickable(enabled = !s.submitting) { vm.appendPhrase(phrase) }.padding(horizontal = 12.dp, vertical = 7.dp),
                             ) { T(phrase.trimEnd('.'), 12, FontWeight.Bold, RsuColors.Text) }
                         }

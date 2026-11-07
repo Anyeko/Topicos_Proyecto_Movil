@@ -14,10 +14,17 @@ El conductor puede:
   completa») mientras la app registra su posición cada 5 segundos, incluso con la pantalla apagada (servicio en primer plano
   con notificación). El panel de abajo se **minimiza** (tocando o arrastrando el asa) para ver el mapa completo, y avisa cuando
   el GPS está apagado, la señal es débil o se perdió.
+- **Pausar el recorrido** (almuerzo, avería, combustible...): no se registra la ruta mientras dura y ese tiempo no cuenta
+  como movimiento; se reanuda con un botón (y se retoma en pausa si la app se cierra).
+- **Reportar una incidencia** (vía bloqueada, falla del vehículo, residuos acumulados, accidente...) con una nota y una **foto
+  de la cámara** opcionales; se envía con su ubicación y llega al panel web. Si el envío falla, se puede reintentar sin duplicarla.
+- Recibir un **aviso** (en pantalla y con una vibración) cuando el vehículo **sale de su zona**, y otro cuando termina de marcarse
+  la asistencia del personal (el botón de iniciar se habilita solo: «Hoy» se actualiza cada 30 segundos mientras falta alguien).
 - **Finalizar el recorrido** escribiendo una observación obligatoria (hay frases rápidas) y confirmando.
 - Consultar **Mis programaciones** (por semana o mes), su **Historial** con KPIs y el **detalle** de cada recorrido con
   la ruta dibujada y el acceso a Google Maps.
-- Ver su **Perfil** y cerrar sesión.
+- Ver su **Perfil**, elegir la **apariencia** (claro, oscuro o automático: pasa solo al tema oscuro de 22:00 a 06:00, para el
+  turno de noche) y cerrar sesión.
 
 ## Requisitos
 
@@ -120,6 +127,8 @@ en lugar de quedarse «buscando». Para ver qué decide, filtrar el registro por
 | Servicio en primer plano de ubicación | Seguir registrando con la pantalla apagada. |
 | Funcionar sin ahorro de batería | Evitar que el teléfono detenga el registro al guardarlo (en Xiaomi y otros lo hace muy pronto). Al abrir la app, si el ahorro de batería la restringe, se muestra un aviso con el botón «Desactivar ahorro de batería», que abre el permiso del sistema; el conductor puede elegir «Ahora no» (se le vuelve a ofrecer la próxima vez que abra la app). |
 | Internet | Hablar con el sistema y descargar el mapa. |
+| Vibración | Avisar con una vibración que el vehículo salió de su zona (no pide nada al conductor). |
+| Cámara | **No se pide**: la foto de una incidencia la toma la aplicación de cámara del teléfono y la entrega a la app por un archivo temporal propio (`FileProvider`); se reduce a 1 280 px antes de enviarse y se borra al terminar. |
 
 Si la conexión se pierde durante el recorrido, los puntos quedan guardados en el teléfono (hasta 5 000) y se envían
 al reconectar. Si la app se cierra o el teléfono se reinicia con un recorrido en curso, al abrirla se retoma.
@@ -157,9 +166,15 @@ era gratuito, ya la exige.
 gradlew testDebugUnitTest
 ```
 
-Cubren los formatos de fecha/distancia, el cálculo de distancias, los modelos del contrato (lectura del JSON de la
-API) y el controlador del recorrido (acumulación de puntos, envío por lotes, reintentos sin conexión y descarte de lecturas
-imposibles del GPS).
+Cubren los formatos de fecha/distancia, el cálculo de distancias y de zona (dentro/fuera con 50 m de holgura), los modelos del
+contrato (lectura del JSON de la API), el cliente de la API frente a un servidor simulado (incluida la incidencia como
+formulario con archivo, la pausa y la reanudación) y el controlador del recorrido (acumulación de puntos, envío por lotes,
+reintentos sin conexión, descarte de lecturas imposibles del GPS, aviso de salida de la zona y pausas). También los textos del
+GPS, el tema de la noche (22:00 a 06:00), el cálculo de la foto reducida y la actualización automática de «Hoy».
+
+**Nota sobre el servidor**: la pausa y las incidencias necesitan la versión nueva del sistema web (`POST /tours/{id}/pause`,
+`/resume` y `/incidents`, y `php artisan migrate`). Con un servidor anterior la app sigue funcionando, pero esos botones
+responden con un aviso de error.
 
 ## Solución de problemas
 

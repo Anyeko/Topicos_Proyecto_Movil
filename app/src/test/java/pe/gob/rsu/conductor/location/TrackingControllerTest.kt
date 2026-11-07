@@ -8,6 +8,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import pe.gob.rsu.conductor.data.model.Driver
 import pe.gob.rsu.conductor.data.model.HistoryResponse
+import pe.gob.rsu.conductor.data.model.Incident
+import pe.gob.rsu.conductor.data.model.IncidentDraft
+import pe.gob.rsu.conductor.data.model.PauseReason
 import pe.gob.rsu.conductor.data.model.Programming
 import pe.gob.rsu.conductor.data.model.TrackPoint
 import pe.gob.rsu.conductor.data.model.Tour
@@ -32,6 +35,9 @@ private class FakeRepository : DriverRepository {
     override suspend fun today(): Programming? = null
     override suspend fun startTour(programmingId: Long): Tour = error("no se usa")
     override suspend fun finishTour(tourId: Long, observation: String): Tour = error("no se usa")
+    override suspend fun pauseTour(tourId: Long, reason: PauseReason): Tour = error("no se usa")
+    override suspend fun resumeTour(tourId: Long): Tour = error("no se usa")
+    override suspend fun reportIncident(tourId: Long, draft: IncidentDraft): Incident = error("no se usa")
     override suspend fun history(month: YearMonth): HistoryResponse = HistoryResponse()
     override suspend fun tourDetail(tourId: Long): TourDetail = error("no se usa")
 }
@@ -293,6 +299,163 @@ class TrackingControllerTest {
 
         c.end()
         assertTrue(c.state.value.zone.isEmpty())
+    }
+
+    // ---- Aviso de salida de la zona --------------------------------------------------------------------------------------
+
+    /** Una zona rectangular (lat -6.7850 a -6.7820, lng -79.8470 a -79.8440): los puntos de [point] 0 a 6 caen dentro o a menos de 50 m. */
+    private val zone = listOf(-6.7820 to -79.8470, -6.7820 to -79.8440, -6.7850 to -79.8440, -6.7850 to -79.8470)
+
+    /** Una lectura en la columna [i] (55 m por columna) tomada en el segundo [second] del recorrido. */
+    private fun reading(i: Int, second: Int) = GeoPoint(-6.7835, -79.8466 + i * 0.0005, accuracy = 5f, speedMs = null, timeMillis = t0 + second * 1_000L)
+
+    private fun inZone() = TrackingController(FakeRepository()).also { it.begin(9, 3, "Zona Norte", t0, zone) }
+
+    @Test
+    fun `sale de la zona tras tres lecturas seguidas fuera y vuelve tras dos dentro`() {
+        val c = inZone()
+        assertEquals(ZoneStatus.UNKNOWN, c.state.value.zoneStatus)
+
+        // Dentro: a la segunda lectura ya se sabe que entró.
+        c.onPoint(reading(0, 0)); assertEquals(ZoneStatus.UNKNOWN, c.state.value.zoneStatus)
+        c.onPoint(reading(1, 5)); assertEquals(ZoneStatus.INSIDE, c.state.value.zoneStatus)
+        // La columna 6 está a unos 44 m del borde: dentro de la holgura de 50 m.
+        listOf(2, 3, 4, 5, 6).forEachIndexed { k, i -> c.onPoint(reading(i, 10 + k * 5)) }
+        assertEquals(ZoneStatus.INSIDE, c.state.value.zoneStatus)
+
+        // Afuera: una y dos lecturas no alcanzan; la tercera avisa.
+        c.onPoint(reading(7, 35)); assertEquals(ZoneStatus.INSIDE, c.state.value.zoneStatus)
+        c.onPoint(reading(8, 40)); assertEquals(ZoneStatus.INSIDE, c.state.value.zoneStatus)
+        c.onPoint(reading(9, 45))
+        val out = c.state.value
+        assertEquals(ZoneStatus.OUTSIDE, out.zoneStatus)
+        assertEquals(1, out.zoneAlerts)
+        assertTrue("dice a cuántos metros del borde está", out.zoneDistanceM in 190..260)
+
+        // Mientras sigue fuera no vuelve a avisar, pero la distancia se actualiza.
+        c.onPoint(reading(10, 50))
+        assertEquals(1, c.state.value.zoneAlerts)
+        assertTrue(c.state.value.zoneDistanceM > out.zoneDistanceM)
+
+        // Vuelve: dos lecturas dentro.
+        c.onPoint(reading(2, 400)); assertEquals(ZoneStatus.OUTSIDE, c.state.value.zoneStatus)
+        c.onPoint(reading(3, 405))
+        assertEquals(ZoneStatus.INSIDE, c.state.value.zoneStatus)
+        assertEquals(0, c.state.value.zoneDistanceM)
+
+        // Y si sale otra vez, es otro aviso.
+        c.onPoint(reading(8, 800)); c.onPoint(reading(9, 805)); c.onPoint(reading(10, 810))
+        assertEquals(2, c.state.value.zoneAlerts)
+    }
+
+    @Test
+    fun `una lectura suelta fuera de la zona no es una salida`() {
+        val c = inZone()
+        c.onPoint(reading(0, 0)); c.onPoint(reading(1, 5)); c.onPoint(reading(2, 10))
+        c.onPoint(reading(8, 60))   // el GPS «saltó» afuera una vez
+        c.onPoint(reading(3, 120))
+        c.onPoint(reading(4, 125))
+
+        assertEquals(ZoneStatus.INSIDE, c.state.value.zoneStatus)
+        assertEquals(0, c.state.value.zoneAlerts)
+    }
+
+    @Test
+    fun `si todavia no entro a su zona no se avisa que salio (va camino a ella)`() {
+        val c = inZone()
+        listOf(7, 8, 9, 10, 11).forEachIndexed { k, i -> c.onPoint(reading(i, k * 5)) }
+
+        assertEquals(ZoneStatus.UNKNOWN, c.state.value.zoneStatus)
+        assertEquals(0, c.state.value.zoneAlerts)
+    }
+
+    @Test
+    fun `sin zona dibujada nunca se avisa`() {
+        val c = started()
+        repeat(6) { c.onPoint(point(it)) }
+        assertEquals(ZoneStatus.UNKNOWN, c.state.value.zoneStatus)
+    }
+
+    @Test
+    fun `las lecturas imprecisas no cuentan para la salida de la zona`() {
+        val c = inZone()
+        c.onPoint(reading(0, 0)); c.onPoint(reading(1, 5))
+        repeat(4) { c.onPoint(reading(9 + it, 10 + it * 5).copy(accuracy = 300f)) }
+
+        assertEquals(ZoneStatus.INSIDE, c.state.value.zoneStatus)
+        assertEquals(0, c.state.value.zoneAlerts)
+    }
+
+    // ---- Pausa -----------------------------------------------------------------------------------------------------------
+
+    @Test
+    fun `en pausa no se registra la ruta pero se sigue viendo donde esta`() {
+        val repo = FakeRepository()
+        val c = started(repo)
+        repeat(3) { c.onPoint(point(it)) }
+
+        c.pause("almuerzo", sinceMillis = t0 + 30_000)
+        assertTrue(c.state.value.paused)
+        assertEquals("almuerzo", c.state.value.pauseReason)
+
+        assertFalse(c.onPoint(point(3)))
+        assertEquals(3, c.state.value.pointsCount)
+        assertEquals(point(3), c.state.value.fix)
+        assertFalse(c.shouldFlush())
+
+        c.resume(addedSeconds = 600)
+        assertFalse(c.state.value.paused)
+        assertEquals(600, c.state.value.pausedBeforeS)
+        assertTrue(c.onPoint(point(4)))
+        assertEquals(4, c.state.value.pointsCount)
+    }
+
+    @Test
+    fun `las pausas se suman y la que sigue abierta cuenta hasta ahora`() {
+        val c = started()
+        c.pause("averia", sinceMillis = t0)
+        c.resume(300)
+        c.pause("almuerzo", sinceMillis = t0 + 1_000_000)
+
+        val s = c.state.value
+        assertEquals(300 + 120L, c.pausedSeconds(s, nowMillis = t0 + 1_120_000))
+        // Reanudar suma lo que duró y deja de contar.
+        c.resume(120)
+        assertEquals(420L, c.pausedSeconds(c.state.value, nowMillis = t0 + 9_999_000))
+    }
+
+    @Test
+    fun `al retomar un recorrido en pausa vuelve a quedar en pausa con lo acumulado`() {
+        val c = TrackingController(FakeRepository())
+        c.begin(9, 3, "Zona Norte", t0, pausedAtMillis = t0 + 10_000, pauseReason = "combustible", pausedBeforeS = 90, incidentsCount = 2)
+
+        val s = c.state.value
+        assertTrue(s.paused)
+        assertEquals("combustible", s.pauseReason)
+        assertEquals(90, s.pausedBeforeS)
+        assertEquals(2, s.incidentsCount)
+        assertFalse(c.onPoint(point(0)))
+    }
+
+    @Test
+    fun `lo que informa el sistema como pausas incluye la abierta y la app la resta`() {
+        // El sistema dice 1 000 s de pausas en total y la abierta lleva 400 s: las ya terminadas son 600 s.
+        assertEquals(600L, TrackingController.closedPausedSeconds(1_000, openPauseSinceMillis = t0 - 400_000, nowMillis = t0))
+        // Sin pausa abierta, el total es el de las terminadas.
+        assertEquals(1_000L, TrackingController.closedPausedSeconds(1_000, openPauseSinceMillis = null, nowMillis = t0))
+        // Una diferencia de relojes nunca da un valor negativo.
+        assertEquals(0L, TrackingController.closedPausedSeconds(100, openPauseSinceMillis = t0 - 900_000, nowMillis = t0))
+    }
+
+    @Test
+    fun `cada incidencia reportada se cuenta y sin recorrido no pasa nada`() {
+        val c = started()
+        c.incidentReported(); c.incidentReported()
+        assertEquals(2, c.state.value.incidentsCount)
+
+        val idle = TrackingController(FakeRepository())
+        idle.incidentReported()
+        assertEquals(0, idle.state.value.incidentsCount)
     }
 
     @Test

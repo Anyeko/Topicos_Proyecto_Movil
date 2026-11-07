@@ -102,9 +102,10 @@ fun T(
 }
 
 /** Color de avatar estable para un integrante de la cuadrilla: es el mismo en todas las pantallas. */
+@Composable
 fun crewColor(m: CrewMember): Color = when {
     m.you -> RsuColors.Brand
-    m.isDriver -> RsuColors.Brand700
+    m.isDriver -> RsuColors.BrandDeep
     m.id % 2L == 0L -> RsuColors.Teal
     else -> RsuColors.Violet
 }
@@ -117,7 +118,7 @@ fun GradientHeader(modifier: Modifier = Modifier, bottomRadius: Dp = 30.dp, cont
             .clip(RoundedCornerShape(bottomStart = bottomRadius, bottomEnd = bottomRadius))
             .background(
                 Brush.linearGradient(
-                    listOf(RsuColors.Navy, RsuColors.Brand700, RsuColors.Brand),
+                    listOf(RsuColors.Navy, RsuColors.BrandDeep, RsuColors.Brand),
                     start = Offset(0f, 0f), end = Offset(900f, 1300f),
                 ),
             )
@@ -185,7 +186,7 @@ fun AppCard(modifier: Modifier = Modifier, radius: Dp = 22.dp, content: @Composa
     val shape = RoundedCornerShape(radius)
     Column(
         modifier.shadow(4.dp, shape, ambientColor = Color(0x1A0B2A4A), spotColor = Color(0x1A0B2A4A))
-            .clip(shape).background(Color.White).border(1.dp, RsuColors.Line, shape),
+            .clip(shape).background(RsuColors.Surface).border(1.dp, RsuColors.Line, shape),
         content = content,
     )
 }
@@ -205,11 +206,11 @@ fun BigButton(
     val shape = RoundedCornerShape(18.dp)
     val enabled = style != ButtonStyle.Off
     val (brush, fg) = when (style) {
-        ButtonStyle.Brand -> Brush.linearGradient(listOf(RsuColors.Brand, RsuColors.Brand700)) to Color.White
-        ButtonStyle.Go -> Brush.linearGradient(listOf(RsuColors.Ok, RsuColors.OkDark)) to Color.White
-        ButtonStyle.Stop -> Brush.linearGradient(listOf(RsuColors.Bad, RsuColors.BadDark)) to Color.White
-        ButtonStyle.Ghost -> Brush.linearGradient(listOf(Color.White, Color.White)) to RsuColors.Brand700
-        ButtonStyle.DangerOutline -> Brush.linearGradient(listOf(Color.White, Color.White)) to RsuColors.BadDark
+        ButtonStyle.Brand -> Brush.linearGradient(listOf(RsuColors.Brand, RsuColors.BrandDeep)) to Color.White
+        ButtonStyle.Go -> Brush.linearGradient(listOf(RsuColors.Ok, RsuColors.OkDeep)) to Color.White
+        ButtonStyle.Stop -> Brush.linearGradient(listOf(RsuColors.Bad, RsuColors.BadDeep)) to Color.White
+        ButtonStyle.Ghost -> Brush.linearGradient(listOf(RsuColors.Surface, RsuColors.Surface)) to RsuColors.Brand700
+        ButtonStyle.DangerOutline -> Brush.linearGradient(listOf(RsuColors.Surface, RsuColors.Surface)) to RsuColors.BadDark
         ButtonStyle.Off -> Brush.linearGradient(listOf(RsuColors.Disabled, RsuColors.Disabled)) to RsuColors.Soft
     }
     val glow = when (style) {
@@ -221,8 +222,8 @@ fun BigButton(
     var base = modifier.fillMaxWidth().height(height)
     if (glow != Color.Transparent) base = base.shadow(10.dp, shape, ambientColor = glow.copy(alpha = 0.35f), spotColor = glow.copy(alpha = 0.35f))
     base = base.clip(shape).background(brush)
-    if (style == ButtonStyle.Ghost) base = base.border(BorderStroke(1.5.dp, Color(0xFFD2DDEC)), shape)
-    if (style == ButtonStyle.DangerOutline) base = base.border(BorderStroke(1.5.dp, Color(0xFFFBCFD8)), shape)
+    if (style == ButtonStyle.Ghost) base = base.border(BorderStroke(1.5.dp, RsuColors.FieldLine), shape)
+    if (style == ButtonStyle.DangerOutline) base = base.border(BorderStroke(1.5.dp, RsuColors.BadLine), shape)
     Row(
         base.clickable(enabled = enabled, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
@@ -263,7 +264,7 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
 fun CardDialog(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
-            Modifier.padding(horizontal = 30.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Color.White)
+            Modifier.padding(horizontal = 30.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(RsuColors.Surface)
                 .padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             content = content,
@@ -289,7 +290,7 @@ fun BigIcon(icon: ImageVector, color: Color, soft: Color) {
 fun EmptyState(icon: ImageVector, title: String, message: String, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.size(96.dp).clip(CircleShape).background(RsuColors.Brand50), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(68.dp).shadow(8.dp, CircleShape).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(68.dp).shadow(8.dp, CircleShape).clip(CircleShape).background(RsuColors.Surface), contentAlignment = Alignment.Center) {
                 Icon(icon, null, tint = RsuColors.Brand, modifier = Modifier.size(34.dp))
             }
         }

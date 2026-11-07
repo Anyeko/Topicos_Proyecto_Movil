@@ -12,6 +12,7 @@ import kotlinx.serialization.encodeToString
 import pe.gob.rsu.conductor.data.api.ApiClient
 import pe.gob.rsu.conductor.data.model.ActiveTour
 import pe.gob.rsu.conductor.data.model.Driver
+import pe.gob.rsu.conductor.ui.theme.ThemeMode
 
 private val Context.dataStore by preferencesDataStore(name = "session")
 
@@ -46,12 +47,24 @@ class SessionStore(context: Context) : SessionStorage {
         }
     }
 
+    /** Cómo elige la app su tema (claro, oscuro o según la hora). Es una preferencia del teléfono: no se borra al cerrar sesión. */
+    val themeMode: Flow<ThemeMode> = store.data.map { ThemeMode.fromKey(it[THEME]) }
+
+    suspend fun saveThemeMode(mode: ThemeMode) {
+        store.edit { it[THEME] = mode.key }
+    }
+
     override suspend fun clear() {
         token = null
-        store.edit { it.clear() }
+        store.edit { prefs ->
+            val theme = prefs[THEME]
+            prefs.clear()
+            if (theme != null) prefs[THEME] = theme
+        }
     }
 
     private companion object {
+        val THEME = stringPreferencesKey("theme_mode")
         val TOKEN = stringPreferencesKey("token")
         val DRIVER = stringPreferencesKey("driver")
         val ACTIVE = stringPreferencesKey("active_tour")

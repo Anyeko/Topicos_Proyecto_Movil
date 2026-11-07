@@ -81,7 +81,79 @@ data class Tour(
     @SerialName("finished_at") val finishedAt: String? = null,
     val observation: String? = null,
     @SerialName("distance_m") val distanceM: Long = 0,
+    /** Desde cuándo está en pausa (null si el recorrido sigue su marcha). */
+    @SerialName("paused_at") val pausedAt: String? = null,
+    @SerialName("pause_reason") val pauseReason: String? = null,
+    /** Segundos acumulados en pausa (sin contar la que está en curso). */
+    @SerialName("paused_s") val pausedS: Long = 0,
+    /** Incidencias que el conductor reportó en este recorrido. */
+    @SerialName("incidents_count") val incidentsCount: Int = 0,
+) {
+    val isPaused: Boolean get() = pausedAt != null && finishedAt == null
+}
+
+/** Motivos de pausa que ofrece la app (la clave es la que entiende el servidor). */
+enum class PauseReason(val key: String, val label: String) {
+    LUNCH("almuerzo", "Almuerzo o descanso"),
+    BREAKDOWN("averia", "Avería del vehículo"),
+    FUEL("combustible", "Carga de combustible"),
+    OTHER("otro", "Otro motivo"),
+    ;
+
+    companion object {
+        fun labelOf(key: String?): String = entries.firstOrNull { it.key == key }?.label ?: "Pausa"
+    }
+}
+
+/** Tipos de incidencia que ofrece la app (la clave es la que entiende el servidor). */
+enum class IncidentType(val key: String, val label: String) {
+    BLOCKED_ROAD("via_bloqueada", "Vía bloqueada"),
+    VEHICLE_FAILURE("falla_vehiculo", "Falla del vehículo"),
+    WASTE_PILED("residuos_acumulados", "Residuos acumulados"),
+    ACCIDENT("accidente", "Accidente"),
+    OTHER("otro", "Otro"),
+}
+
+/** Una incidencia ya registrada en el servidor. La foto no se baja a la app: se ve en el panel. */
+@Serializable
+data class Incident(
+    val id: Long,
+    val type: String,
+    @SerialName("type_label") val typeLabel: String,
+    val note: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    @SerialName("reported_at") val reportedAt: String,
+    @SerialName("has_photo") val hasPhoto: Boolean = false,
+) {
+    val hasLocation: Boolean get() = latitude != null && longitude != null
+}
+
+/** Lo que el conductor llena para reportar una incidencia (la foto ya viene reducida, en JPEG). */
+class IncidentDraft(
+    val type: IncidentType,
+    val note: String,
+    val latitude: Double?,
+    val longitude: Double?,
+    val photo: ByteArray?,
+    /** Identificador del reporte: si el envío se repite (se cortó la conexión), el servidor no lo duplica. */
+    val clientUuid: String,
+    /** Cuándo ocurrió (ISO 8601). */
+    val reportedAt: String,
 )
+
+/** Una pausa del recorrido, ya cerrada o en curso (para el detalle). */
+@Serializable
+data class PauseInfo(
+    val reason: String,
+    @SerialName("reason_label") val reasonLabel: String,
+    @SerialName("started_at") val startedAt: String,
+    @SerialName("ended_at") val endedAt: String? = null,
+    val seconds: Long = 0,
+)
+
+@Serializable
+data class PauseRequest(val reason: String)
 
 @Serializable
 data class Programming(
@@ -168,6 +240,13 @@ data class TourDetail(
     @SerialName("duration_s") val durationS: Long = 0,
     val status: String = "completado",
     val points: List<TrackPoint> = emptyList(),
+    /** Segundos en pausa y en movimiento (la duración total menos las pausas). */
+    @SerialName("paused_s") val pausedS: Long = 0,
+    @SerialName("moving_s") val movingS: Long = 0,
+    /** Porcentaje del recorrido que se hizo dentro de la zona (null si la zona no está dibujada o no hubo puntos). */
+    @SerialName("inside_zone_pct") val insideZonePct: Int? = null,
+    val pauses: List<PauseInfo> = emptyList(),
+    val incidents: List<Incident> = emptyList(),
 ) {
     val localDate: LocalDate get() = LocalDate.parse(date)
 }

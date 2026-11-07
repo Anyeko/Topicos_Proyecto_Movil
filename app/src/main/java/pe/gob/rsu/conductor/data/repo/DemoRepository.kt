@@ -5,6 +5,11 @@ import pe.gob.rsu.conductor.data.model.CrewMember
 import pe.gob.rsu.conductor.data.model.Driver
 import pe.gob.rsu.conductor.data.model.HistoryResponse
 import pe.gob.rsu.conductor.data.model.HistorySummary
+import pe.gob.rsu.conductor.data.model.Incident
+import pe.gob.rsu.conductor.data.model.IncidentDraft
+import pe.gob.rsu.conductor.data.model.IncidentType
+import pe.gob.rsu.conductor.data.model.PauseInfo
+import pe.gob.rsu.conductor.data.model.PauseReason
 import pe.gob.rsu.conductor.data.model.Presence
 import pe.gob.rsu.conductor.data.model.Programming
 import pe.gob.rsu.conductor.data.model.Shift
@@ -46,6 +51,10 @@ class DemoRepository(private val session: SessionStore) : DriverRepository {
     private var nextTourId = 500L
     private val sentPoints = mutableMapOf<Long, MutableList<TrackPoint>>()
     private val tours = mutableListOf<TourDetail>()
+    private val incidentLog = mutableMapOf<Long, MutableList<Incident>>()
+    private val pauseLog = mutableMapOf<Long, MutableList<PauseInfo>>()
+    private val reportedUuids = mutableMapOf<String, Incident>()
+    private var nextIncidentId = 700L
 
     init {
         seedHistory()
@@ -105,21 +114,62 @@ class DemoRepository(private val session: SessionStore) : DriverRepository {
         sentPoints.getOrPut(tourId) { mutableListOf() }.addAll(points)
     }
 
+    override suspend fun pauseTour(tourId: Long, reason: PauseReason): Tour {
+        delay(300)
+        val tour = active?.takeIf { it.id == tourId } ?: throw ApiException("Este recorrido ya no está en curso.")
+        if (tour.pausedAt != null) return tour // ya estaba en pausa: la misma
+        return tour.copy(pausedAt = Instant.now().toString(), pauseReason = reason.key).also { active = it }
+    }
+
+    override suspend fun resumeTour(tourId: Long): Tour {
+        delay(300)
+        val tour = active?.takeIf { it.id == tourId } ?: throw ApiException("Este recorrido ya no está en curso.")
+        return closePause(tour).also { active = it }
+    }
+
+    override suspend fun reportIncident(tourId: Long, draft: IncidentDraft): Incident {
+        delay(700)
+        val tour = active?.takeIf { it.id == tourId } ?: throw ApiException("Este recorrido ya no está en curso.")
+        reportedUuids[draft.clientUuid]?.let { return it } // un reintento no la duplica
+        val incident = Incident(
+            id = nextIncidentId++, type = draft.type.key, typeLabel = draft.type.label, note = draft.note.trim().ifEmpty { null },
+            latitude = draft.latitude, longitude = draft.longitude, reportedAt = draft.reportedAt, hasPhoto = draft.photo != null,
+        )
+        reportedUuids[draft.clientUuid] = incident
+        incidentLog.getOrPut(tourId) { mutableListOf() } += incident
+        active = tour.copy(incidentsCount = tour.incidentsCount + 1)
+        return incident
+    }
+
+    /** Cierra la pausa en curso y suma lo que duró al total de pausas. */
+    private fun closePause(tour: Tour): Tour {
+        val since = tour.pausedAt ?: return tour
+        val now = Instant.now()
+        val seconds = (now.epochSecond - Instant.parse(since).epochSecond).coerceAtLeast(0)
+        pauseLog.getOrPut(tour.id) { mutableListOf() } += PauseInfo(
+            tour.pauseReason ?: PauseReason.OTHER.key, PauseReason.labelOf(tour.pauseReason), since, now.toString(), seconds,
+        )
+        return tour.copy(pausedAt = null, pauseReason = null, pausedS = tour.pausedS + seconds)
+    }
+
     override suspend fun finishTour(tourId: Long, observation: String): Tour {
         delay(600)
-        val tour = active?.takeIf { it.id == tourId } ?: throw ApiException("Este recorrido ya no está en curso.")
+        val running = active?.takeIf { it.id == tourId } ?: throw ApiException("Este recorrido ya no está en curso.")
+        val tour = closePause(running)
         val points = sentPoints[tourId].orEmpty()
         val distance = Geo.pathLength(points.map { it.latitude to it.longitude }).toLong()
         val done = tour.copy(finishedAt = Instant.now().toString(), observation = observation, distanceM = distance)
         val programming = todayProgramming()
+        val durationS = Instant.parse(done.finishedAt).epochSecond - Instant.parse(done.startedAt).epochSecond
         tours.add(
             0,
             TourDetail(
                 id = done.id, programmingId = done.programmingId, date = LocalDate.now().toString(), startedAt = done.startedAt,
                 finishedAt = done.finishedAt, zone = programming.zone, vehicle = programming.vehicle, schedule = programming.schedule,
-                crew = programming.crew, observation = observation, distanceM = distance,
-                durationS = (Instant.parse(done.finishedAt).epochSecond - Instant.parse(done.startedAt).epochSecond),
-                points = points,
+                crew = programming.crew, observation = observation, distanceM = distance, durationS = durationS, points = points,
+                pausedS = done.pausedS, movingS = (durationS - done.pausedS).coerceAtLeast(0),
+                insideZonePct = Geo.insidePercent(programming.zone.outline, points.map { it.latitude to it.longitude }),
+                pauses = pauseLog[tourId].orEmpty(), incidents = incidentLog[tourId].orEmpty(),
             ),
         )
         active = null
@@ -187,12 +237,32 @@ class DemoRepository(private val session: SessionStore) : DriverRepository {
             val points = route.mapIndexed { i, (lat, lng) ->
                 TrackPoint(lat, lng, 6f, 7.5f, start.plusSeconds(i * 5L).toInstant().toString())
             }
+            // Algunos recorridos de ejemplo traen una pausa y una incidencia para que el detalle se vea completo.
+            val pausedS = if (back % 5 == 0) 35L * 60 else 0L
+            val pauses = if (pausedS > 0) {
+                listOf(PauseInfo(PauseReason.LUNCH.key, PauseReason.LUNCH.label, start.plusHours(3).toString(), start.plusHours(3).plusSeconds(pausedS).toString(), pausedS))
+            } else {
+                emptyList()
+            }
+            val incidents = if (back % 5 == 0) {
+                listOf(
+                    Incident(
+                        id = 600L + back, type = IncidentType.BLOCKED_ROAD.key, typeLabel = IncidentType.BLOCKED_ROAD.label,
+                        note = "Obras en la avenida: se tomó la calle paralela.", latitude = route[route.size / 2].first,
+                        longitude = route[route.size / 2].second, reportedAt = start.plusHours(1).toString(), hasPhoto = true,
+                    ),
+                )
+            } else {
+                emptyList()
+            }
             tours.add(
                 TourDetail(
                     id = id++, programmingId = 8000L + back, date = day.toString(), startedAt = start.toString(), finishedAt = end.toString(),
                     zone = zones[k], vehicle = vehicles[k], schedule = shift, crew = crew(true),
                     observation = if (back % 4 == 0) "Tráfico intenso en la avenida principal. Se completó la zona." else "Sin incidencias.",
                     distanceM = 30_000L + (back * 377L) % 6_000, durationS = durationS, points = points,
+                    pausedS = pausedS, movingS = durationS - pausedS, insideZonePct = Geo.insidePercent(zones[k].outline, route),
+                    pauses = pauses, incidents = incidents,
                 ),
             )
         }
@@ -205,14 +275,17 @@ object DemoRoute {
     private const val BASE_LNG = -79.8470
     private const val STEP = 0.00040
 
-    /** Perímetro de las zonas de demostración: un rectángulo que rodea la ruta simulada, como lista de [latitud, longitud]. */
+    /**
+     * Perímetro de las zonas de demostración, como lista de [latitud, longitud]: un rectángulo que rodea la ruta simulada pero deja
+     * fuera su extremo este, para que en la demostración el vehículo salga de la zona y se vea el aviso.
+     */
     fun zoneOutline(): List<List<Double>> {
         val path = path(rows = 6)
         val pad = 0.0012
         val south = path.minOf { it.first } - pad
         val north = path.maxOf { it.first } + pad
         val west = path.minOf { it.second } - pad
-        val east = path.maxOf { it.second } + pad
+        val east = BASE_LNG + 6 * STEP
         return listOf(listOf(south, west), listOf(south, east), listOf(north, east), listOf(north, west))
     }
 

@@ -3,13 +3,16 @@ package pe.gob.rsu.conductor.data.api
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import pe.gob.rsu.conductor.data.model.Envelope
 import pe.gob.rsu.conductor.data.model.FinishRequest
 import pe.gob.rsu.conductor.data.model.HistoryResponse
+import pe.gob.rsu.conductor.data.model.Incident
 import pe.gob.rsu.conductor.data.model.LoginRequest
 import pe.gob.rsu.conductor.data.model.LoginResponse
 import pe.gob.rsu.conductor.data.model.NullableEnvelope
+import pe.gob.rsu.conductor.data.model.PauseRequest
 import pe.gob.rsu.conductor.data.model.PointsRequest
 import pe.gob.rsu.conductor.data.model.Programming
 import pe.gob.rsu.conductor.data.model.StoredResponse
@@ -18,7 +21,9 @@ import pe.gob.rsu.conductor.data.model.TourDetail
 import retrofit2.Retrofit
 import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.Multipart
 import retrofit2.http.POST
+import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
 import java.util.concurrent.TimeUnit
@@ -45,6 +50,17 @@ interface RsuApi {
 
     @POST("tours/{id}/finish")
     suspend fun finishTour(@Path("id") tourId: Long, @Body body: FinishRequest): Envelope<Tour>
+
+    @POST("tours/{id}/pause")
+    suspend fun pauseTour(@Path("id") tourId: Long, @Body body: PauseRequest): Envelope<Tour>
+
+    @POST("tours/{id}/resume")
+    suspend fun resumeTour(@Path("id") tourId: Long): Envelope<Tour>
+
+    /** Incidencia con foto opcional: va como formulario con archivo (multipart), no como JSON. */
+    @Multipart
+    @POST("tours/{id}/incidents")
+    suspend fun reportIncident(@Path("id") tourId: Long, @Part parts: List<MultipartBody.Part>): Envelope<Incident>
 
     @GET("tours")
     suspend fun history(@Query("month") month: String): HistoryResponse

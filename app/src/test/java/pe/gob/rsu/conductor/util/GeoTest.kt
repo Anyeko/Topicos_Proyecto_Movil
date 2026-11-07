@@ -62,4 +62,48 @@ class GeoTest {
         assertEquals(0.0, Geo.pathLength(emptyList()), 0.0)
         assertEquals(0.0, Geo.pathLength(listOf(-6.78 to -79.84)), 0.0)
     }
+
+    // ---- Zona --------------------------------------------------------------------------------------------------------------
+
+    /** Una zona rectangular: latitud -6.7850 a -6.7820, longitud -79.8470 a -79.8440. */
+    private val box = listOf(-6.7820 to -79.8470, -6.7820 to -79.8440, -6.7850 to -79.8440, -6.7850 to -79.8470)
+
+    @Test
+    fun `un punto esta dentro o fuera del poligono`() {
+        assertTrue(Geo.contains(box, -6.7835, -79.8455))
+        assertFalse(Geo.contains(box, -6.7835, -79.8430))
+        assertFalse(Geo.contains(box, -6.7800, -79.8455))
+    }
+
+    @Test
+    fun `la distancia al borde se mide en metros, dentro o fuera`() {
+        // 0,0001° de longitud ≈ 11 m: a esa distancia del borde este, por dentro y por fuera.
+        assertEquals(11.0, Geo.distanceToEdge(box, -6.7835, -79.8441), 1.0)
+        assertEquals(11.0, Geo.distanceToEdge(box, -6.7835, -79.8439), 1.0)
+        // Más allá de una esquina se mide a la esquina.
+        assertEquals(156.0, Geo.distanceToEdge(box, -6.7810, -79.8430), 5.0)
+        assertEquals(Double.POSITIVE_INFINITY, Geo.distanceToEdge(listOf(-6.7 to -79.8), -6.7, -79.8), 0.0)
+    }
+
+    @Test
+    fun `se perdona hasta 50 metros fuera del borde por el error del GPS y del dibujo`() {
+        assertTrue(Geo.isWithinZone(box, -6.7835, -79.8455))      // dentro
+        assertTrue(Geo.isWithinZone(box, -6.7835, -79.8436))      // a unos 44 m del borde: dentro de la holgura
+        assertFalse(Geo.isWithinZone(box, -6.7835, -79.8430))     // a unos 110 m: fuera
+        assertFalse(Geo.isWithinZone(box, -6.7835, -79.8436, toleranceM = 0.0))
+    }
+
+    @Test
+    fun `una zona sin dibujar no se puede incumplir`() {
+        assertTrue(Geo.isWithinZone(emptyList(), -6.7835, -79.8430))
+        assertTrue(Geo.isWithinZone(listOf(-6.7 to -79.8, -6.8 to -79.8), -6.0, -79.0))
+    }
+
+    @Test
+    fun `porcentaje del recorrido dentro de la zona`() {
+        val points = listOf(-79.8465, -79.8460, -79.8455, -79.8430).map { -6.7835 to it }
+        assertEquals(75, Geo.insidePercent(box, points))
+        assertEquals(null, Geo.insidePercent(box, emptyList()))
+        assertEquals(null, Geo.insidePercent(emptyList(), points))
+    }
 }

@@ -11,16 +11,24 @@ import pe.gob.rsu.conductor.data.api.RsuApi
 import pe.gob.rsu.conductor.data.model.Driver
 import pe.gob.rsu.conductor.data.model.FinishRequest
 import pe.gob.rsu.conductor.data.model.HistoryResponse
+import pe.gob.rsu.conductor.data.model.Incident
+import pe.gob.rsu.conductor.data.model.IncidentDraft
 import pe.gob.rsu.conductor.data.model.LoginRequest
+import pe.gob.rsu.conductor.data.model.PauseReason
+import pe.gob.rsu.conductor.data.model.PauseRequest
 import pe.gob.rsu.conductor.data.model.PointsRequest
 import pe.gob.rsu.conductor.data.model.Programming
 import pe.gob.rsu.conductor.data.model.Tour
 import pe.gob.rsu.conductor.data.model.TourDetail
 import pe.gob.rsu.conductor.data.model.TrackPoint
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import pe.gob.rsu.conductor.data.session.SessionStorage
 import retrofit2.HttpException
 import java.io.IOException
 import java.time.YearMonth
+import java.util.Locale
 
 /** Repositorio que habla con el servidor Laravel del sistema. */
 class RemoteRepository(private val api: RsuApi, private val session: SessionStorage) : DriverRepository {
@@ -49,9 +57,29 @@ class RemoteRepository(private val api: RsuApi, private val session: SessionStor
     override suspend fun finishTour(tourId: Long, observation: String): Tour =
         call { api.finishTour(tourId, FinishRequest(observation.trim())).data }
 
+    override suspend fun pauseTour(tourId: Long, reason: PauseReason): Tour = call { api.pauseTour(tourId, PauseRequest(reason.key)).data }
+
+    override suspend fun resumeTour(tourId: Long): Tour = call { api.resumeTour(tourId).data }
+
+    override suspend fun reportIncident(tourId: Long, draft: IncidentDraft): Incident = call { api.reportIncident(tourId, draft.toParts()).data }
+
     override suspend fun history(month: YearMonth): HistoryResponse = call { api.history(month.toString()) }
 
     override suspend fun tourDetail(tourId: Long): TourDetail = call { api.tourDetail(tourId).data }
+
+    /** Las partes del formulario de la incidencia; los campos vacíos no se mandan y la foto va como archivo JPEG. */
+    private fun IncidentDraft.toParts(): List<MultipartBody.Part> = buildList {
+        add(MultipartBody.Part.createFormData("type", type.key))
+        note.trim().takeIf { it.isNotEmpty() }?.let { add(MultipartBody.Part.createFormData("note", it)) }
+        // Siete decimales y punto decimal siempre (nunca notación científica ni coma): es lo que valida el servidor.
+        if (latitude != null && longitude != null) {
+            add(MultipartBody.Part.createFormData("latitude", String.format(Locale.US, "%.7f", latitude)))
+            add(MultipartBody.Part.createFormData("longitude", String.format(Locale.US, "%.7f", longitude)))
+        }
+        add(MultipartBody.Part.createFormData("reported_at", reportedAt))
+        add(MultipartBody.Part.createFormData("client_uuid", clientUuid))
+        photo?.let { add(MultipartBody.Part.createFormData("photo", "incidencia.jpg", it.toRequestBody("image/jpeg".toMediaType()))) }
+    }
 
     /** Ejecuta una llamada y convierte los fallos de red o del servidor en un mensaje entendible. */
     private suspend fun <T> call(block: suspend () -> T): T = try {

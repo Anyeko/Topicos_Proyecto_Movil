@@ -10,8 +10,12 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Permite pedir al usuario que la app funcione sin ahorro de batería (el recorrido se registra con la pantalla apagada). -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Vibra una vez cuando el vehículo sale de su zona. No pide nada al usuario. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+    <!-- La foto de una incidencia se toma con la cámara del teléfono (la app no pide el permiso de cámara: usa la aplicación de cámara). -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <!-- El servidor del sistema corre en la red local (HTTP), por eso se permite el tráfico sin cifrar. -->
     <application
@@ -39,5 +43,14 @@
             android:name=".location.TrackingService"
             android:exported="false"
             android:foregroundServiceType="location" />
+
+        <!-- Entrega a la cámara la dirección del archivo donde debe guardar la foto de la incidencia. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
+        </provider>
     </application>
 </manifest>

@@ -15,8 +15,11 @@ import pe.gob.rsu.conductor.AppContainer
 import pe.gob.rsu.conductor.data.model.ActiveTour
 import pe.gob.rsu.conductor.data.model.Driver
 import pe.gob.rsu.conductor.data.model.Programming
+import pe.gob.rsu.conductor.data.model.Tour
 import pe.gob.rsu.conductor.data.repo.ApiException
+import pe.gob.rsu.conductor.location.TrackingController
 import pe.gob.rsu.conductor.util.Fmt
+import java.time.LocalDate
 import java.time.LocalTime
 
 data class HomeState(
@@ -33,6 +36,23 @@ data class HomeState(
     val showValidate: Boolean = false,
     val starting: Boolean = false,
 )
+
+/** Cuándo «Hoy» se actualiza solo: mientras se espera que el último integrante marque asistencia (no hace falta deslizar). */
+object HomeRefresh {
+    /** Cada cuánto se consulta al sistema. */
+    const val INTERVAL_MS = 30_000L
+
+    /**
+     * ¿Vale la pena consultar sola? Solo si es la programación de hoy, no está finalizada, el recorrido no empezó y todavía falta
+     * alguien por marcar asistencia: en cualquier otro caso no cambiará nada hasta que el conductor haga algo.
+     */
+    fun shouldPoll(today: Programming?, now: LocalDate = LocalDate.now()): Boolean =
+        today != null && !today.isFinished && today.activeTour == null && !today.allPresent && today.localDate == now
+
+    /** ¿Entre una consulta y la siguiente el botón de iniciar pasó de bloqueado a habilitado? (para avisar al conductor) */
+    fun attendanceJustCompleted(before: Programming?, after: Programming?): Boolean =
+        before != null && after != null && before.id == after.id && !before.canStart && !before.allPresent && after.canStart
+}
 
 sealed interface HomeEvent {
     data class Message(val text: String) : HomeEvent
@@ -70,8 +90,13 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             try {
                 val driver = container.session.driver.first()
+                val before = _state.value.today
                 val today = container.repository.today()
                 val upcoming = runCatching { container.repository.upcoming() }.getOrDefault(_state.value.upcoming)
+                // La actualización automática avisa en cuanto el último integrante marca asistencia.
+                if (silent && HomeRefresh.attendanceJustCompleted(before, today)) {
+                    message("Todo el personal ya asistió: puede iniciar el recorrido.")
+                }
                 _state.update {
                     it.copy(
                         loading = false, refreshing = false, driver = driver, today = today, upcoming = upcoming,
@@ -95,9 +120,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         val tour = today?.activeTour ?: return
         if (autoResumed) return
         autoResumed = true
-        if (!container.tracking.state.value.active) {
-            container.tracking.begin(tour.id, today.id, today.zone.name, Fmt.millis(tour.startedAt), today.zone.outline)
-        }
+        if (!container.tracking.state.value.active) beginTracking(today, tour)
         _events.emit(HomeEvent.TourStarted(today.zone.name))
     }
 
@@ -105,10 +128,19 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     fun resumeTour() {
         val today = _state.value.today ?: return
         val tour = today.activeTour ?: return
-        if (!container.tracking.state.value.active) {
-            container.tracking.begin(tour.id, today.id, today.zone.name, Fmt.millis(tour.startedAt), today.zone.outline)
-        }
+        if (!container.tracking.state.value.active) beginTracking(today, tour)
         _events.tryEmit(HomeEvent.TourStarted(today.zone.name))
+    }
+
+    /** Empieza a seguir el recorrido en la app con lo que el sistema ya sabe: su zona, si está en pausa y cuántas incidencias lleva. */
+    private fun beginTracking(programming: Programming, tour: Tour) {
+        val now = System.currentTimeMillis()
+        val pausedAt = tour.pausedAt?.let(Fmt::millis)
+        container.tracking.begin(
+            tour.id, programming.id, programming.zone.name, Fmt.millis(tour.startedAt), programming.zone.outline,
+            pausedAtMillis = pausedAt, pauseReason = tour.pauseReason, incidentsCount = tour.incidentsCount,
+            pausedBeforeS = TrackingController.closedPausedSeconds(tour.pausedS, pausedAt, now),
+        )
     }
 
     /** «Iniciar recorrido»: vuelve a consultar la asistencia y, si todos están presentes, pide la confirmación. */

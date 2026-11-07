@@ -23,10 +23,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PinDrop
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -36,13 +40,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import pe.gob.rsu.conductor.data.model.IncidentType
 import pe.gob.rsu.conductor.data.model.TourDetail
 import pe.gob.rsu.conductor.ui.appViewModel
+import pe.gob.rsu.conductor.ui.tour.icon
 import pe.gob.rsu.conductor.ui.components.Avatar
 import pe.gob.rsu.conductor.ui.components.crewColor
 import pe.gob.rsu.conductor.ui.components.BigButton
@@ -61,6 +68,9 @@ import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 
 private fun TourDetail.trail(): List<LatLng> = points.map { it.latitude to it.longitude }
+
+/** Dónde ocurrió cada incidencia que tiene ubicación. */
+private fun TourDetail.incidentSpots(): List<LatLng> = incidents.mapNotNull { i -> if (i.latitude != null && i.longitude != null) i.latitude to i.longitude else null }
 
 /** Detalle de un recorrido ya realizado: la trayectoria en el mapa, los horarios y la observación. */
 @Composable
@@ -82,12 +92,12 @@ fun TourDetailScreen(tourId: Long, onBack: () -> Unit, onOpenMap: () -> Unit) {
                 // La tarjeta de abajo sube sobre el mapa 34 dp: la ruta se encuadra y la atribución se coloca por encima de ella.
                 val cardOverlapPx = (34 * LocalContext.current.resources.displayMetrics.density).toInt()
                 RouteMap(
-                    Modifier.fillMaxWidth().height(330.dp), trail = detail.trail(), zone = detail.zone.outline,
+                    Modifier.fillMaxWidth().height(330.dp), trail = detail.trail(), zone = detail.zone.outline, incidents = detail.incidentSpots(),
                     showStart = true, showEnd = true, fitTrail = true, bottomPaddingPx = cardOverlapPx,
                 )
                 Column(
                     Modifier.fillMaxSize().padding(top = 296.dp).shadow(14.dp, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                        .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(Color.White)
+                        .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(RsuColors.Surface)
                         .verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 20.dp),
                 ) {
                     Box(Modifier.padding(top = 10.dp).size(width = 44.dp, height = 5.dp).clip(RoundedCornerShape(3.dp)).background(RsuColors.Disabled).align(Alignment.CenterHorizontally))
@@ -103,13 +113,13 @@ fun TourDetailScreen(tourId: Long, onBack: () -> Unit, onOpenMap: () -> Unit) {
         // Botones flotantes sobre el mapa
         Box(
             Modifier.statusBarsPadding().padding(start = 14.dp, top = 8.dp).size(44.dp).shadow(6.dp, CircleShape).clip(CircleShape)
-                .background(Color.White).clickable(onClick = onBack),
+                .background(RsuColors.Surface).clickable(onClick = onBack),
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Volver", tint = RsuColors.Ink) }
         if (detail != null) {
             Box(
                 Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(end = 14.dp, top = 8.dp).size(44.dp).shadow(6.dp, CircleShape)
-                    .clip(CircleShape).background(Color.White).clickable(onClick = onOpenMap),
+                    .clip(CircleShape).background(RsuColors.Surface).clickable(onClick = onOpenMap),
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Rounded.Fullscreen, "Ver el mapa completo", tint = RsuColors.Ink) }
         }
@@ -140,6 +150,39 @@ private fun DetailBody(d: TourDetail, onOpenMap: () -> Unit, onGoogleMaps: () ->
             InfoTile(Icons.Rounded.Route, Fmt.km(d.distanceM), Modifier.weight(1f), sub = "Distancia")
             InfoTile(Icons.Rounded.Place, d.points.size.toString(), Modifier.weight(1f), sub = "Puntos GPS")
         }
+        // Cuánto del recorrido fue en movimiento y cuánto dentro de su zona (el sistema lo calcula; falta si la zona no está dibujada).
+        if (d.pausedS > 0 || d.insideZonePct != null) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                InfoTile(Icons.Rounded.DirectionsCar, Fmt.hoursMinutes(d.movingS), Modifier.weight(1f), sub = "En movimiento")
+                InfoTile(Icons.Rounded.PinDrop, d.insideZonePct?.let { "$it %" } ?: "—", Modifier.weight(1f), sub = "Dentro de su zona")
+            }
+        }
+
+        if (d.pauses.isNotEmpty()) {
+            DetailSection("PAUSAS") {
+                d.pauses.forEach { p ->
+                    DetailLine(
+                        Icons.Rounded.Pause, p.reasonLabel,
+                        "${Fmt.time(p.startedAt)} – ${p.endedAt?.let { Fmt.time(it) } ?: "sin cerrar"} · ${Fmt.hoursMinutes(p.seconds)}",
+                        RsuColors.Brand,
+                    )
+                }
+            }
+        }
+
+        if (d.incidents.isNotEmpty()) {
+            DetailSection("INCIDENCIAS (${d.incidents.size})") {
+                d.incidents.forEach { i ->
+                    val type = IncidentType.entries.firstOrNull { it.key == i.type }
+                    DetailLine(
+                        type?.icon() ?: Icons.Rounded.Warning,
+                        i.typeLabel,
+                        listOfNotNull(Fmt.time(i.reportedAt), i.note?.ifBlank { null }, if (i.hasPhoto) "con foto (se ve en el panel)" else null).joinToString(" · "),
+                        RsuColors.Warn,
+                    )
+                }
+            }
+        }
 
         if (d.crew.isNotEmpty()) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -153,7 +196,7 @@ private fun DetailBody(d: TourDetail, onOpenMap: () -> Unit, onGoogleMaps: () ->
         }
 
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFFFFFBEB)).padding(horizontal = 14.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(RsuColors.WarnSoft).padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             T("OBSERVACIÓN", 11, FontWeight.ExtraBold, RsuColors.WarnDark, letterSpacing = 1f)
@@ -168,6 +211,31 @@ private fun DetailBody(d: TourDetail, onOpenMap: () -> Unit, onGoogleMaps: () ->
             Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, tint = RsuColors.Brand700, modifier = Modifier.size(16.dp))
             Spacer(Modifier.size(6.dp))
             T("Abrir en Google Maps", 13, FontWeight.ExtraBold, RsuColors.Brand700)
+        }
+    }
+}
+
+/** Un bloque con título (pausas, incidencias). */
+@Composable
+private fun DetailSection(title: String, content: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(RsuColors.Bg).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        T(title, 11, FontWeight.ExtraBold, RsuColors.Muted, letterSpacing = 1f)
+        content()
+    }
+}
+
+@Composable
+private fun DetailLine(icon: ImageVector, title: String, detail: String, tint: Color) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+        Box(Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(17.dp))
+        }
+        Column {
+            T(title, 14, FontWeight.ExtraBold, lineHeight = 18)
+            if (detail.isNotBlank()) T(detail, 12, FontWeight.SemiBold, RsuColors.Muted, lineHeight = 16)
         }
     }
 }
@@ -211,18 +279,18 @@ fun TourMapScreen(tourId: Long, onBack: () -> Unit) {
     val s by vm.state.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize()) {
         RouteMap(
-            Modifier.fillMaxSize(), trail = s.detail?.trail().orEmpty(), zone = s.detail?.zone?.outline.orEmpty(),
+            Modifier.fillMaxSize(), trail = s.detail?.trail().orEmpty(), zone = s.detail?.zone?.outline.orEmpty(), incidents = s.detail?.incidentSpots().orEmpty(),
             showStart = true, showEnd = true, fitTrail = true,
         )
         Box(
             Modifier.statusBarsPadding().padding(start = 14.dp, top = 8.dp).size(44.dp).shadow(6.dp, CircleShape).clip(CircleShape)
-                .background(Color.White).clickable(onClick = onBack),
+                .background(RsuColors.Surface).clickable(onClick = onBack),
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Volver", tint = RsuColors.Ink) }
         s.detail?.let { d ->
             Row(
                 Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp).shadow(8.dp, RoundedCornerShape(18.dp))
-                    .clip(RoundedCornerShape(18.dp)).background(Color.White).padding(horizontal = 16.dp, vertical = 12.dp),
+                    .clip(RoundedCornerShape(18.dp)).background(RsuColors.Surface).padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column {

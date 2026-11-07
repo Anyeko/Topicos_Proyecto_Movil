@@ -86,4 +86,15 @@ class GpsLabelTest {
         // Justo antes del límite todavía se considera señal.
         assertFalse(gpsLabel(state, t0 + GPS_LOST_AFTER_MS).problem)
     }
+
+    @Test
+    fun `en pausa se dice que no se registra la ruta y no se alarma por la senal`() {
+        val paused = snapshot(GpsStatus.OK, fix(), t0).copy(paused = true)
+
+        // Aunque hayan pasado minutos sin lecturas: en pausa es lo esperado.
+        val label = gpsLabel(paused, t0 + 10 * 60_000)
+        assertEquals("En pausa", label.text)
+        assertFalse(label.problem)
+        assertTrue(label.hint!!.contains("No se registra la ruta"))
+    }
 }

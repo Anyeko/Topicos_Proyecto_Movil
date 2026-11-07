@@ -64,7 +64,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import pe.gob.rsu.conductor.R
 import pe.gob.rsu.conductor.RsuApp
 import pe.gob.rsu.conductor.data.model.CrewMember
@@ -139,6 +142,22 @@ fun HomeScreen(onOpenTour: () -> Unit, onOpenTourDetail: (Long) -> Unit, onGoPro
     }
 
     val today = s.today
+
+    // Mientras falta que alguien marque asistencia, «Hoy» se actualiza solo cada 30 s (solo con la pantalla a la vista): el botón de
+    // iniciar se habilita sin que el conductor tenga que deslizar para actualizar.
+    val poll = HomeRefresh.shouldPoll(today)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(poll, lifecycleOwner) {
+        if (poll) {
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    delay(HomeRefresh.INTERVAL_MS)
+                    vm.reload()
+                }
+            }
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         PullToRefreshBox(isRefreshing = s.refreshing, onRefresh = vm::refresh, modifier = Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -277,7 +296,7 @@ private fun WeekStrip(upcoming: List<Programming>, today: Programming?) {
             val sub = if (isToday) RsuColors.Ink.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.62f)
             Column(
                 Modifier.weight(1f).height(58.dp).then(
-                    if (isToday) Modifier.shadow(6.dp, RoundedCornerShape(15.dp)).clip(RoundedCornerShape(15.dp)).background(Color.White) else Modifier,
+                    if (isToday) Modifier.shadow(6.dp, RoundedCornerShape(15.dp)).clip(RoundedCornerShape(15.dp)).background(RsuColors.Surface) else Modifier,
                 ),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
             ) {
@@ -321,7 +340,7 @@ private fun StatusBanner(p: Programming) {
     val (bg, line, fg) = when (tone) {
         Tone.Ok -> Triple(RsuColors.OkBg, RsuColors.OkLine, RsuColors.OkDark)
         Tone.Brand -> Triple(RsuColors.Brand50, RsuColors.Brand200, RsuColors.Brand700)
-        else -> Triple(RsuColors.WarnBg, RsuColors.WarnLine, Color(0xFF92400E))
+        else -> Triple(RsuColors.WarnBg, RsuColors.WarnLine, RsuColors.WarnText)
     }
     val shape = RoundedCornerShape(16.dp)
     Row(
@@ -451,7 +470,7 @@ private fun NoProgramToday(next: Programming?, onGoPrograms: () -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(
                             Modifier.size(width = 58.dp, height = 64.dp).clip(RoundedCornerShape(16.dp))
-                                .background(Brush.linearGradient(listOf(RsuColors.Brand700, RsuColors.Brand))),
+                                .background(Brush.linearGradient(listOf(RsuColors.BrandDeep, RsuColors.Brand))),
                             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                         ) {
                             T(Fmt.weekdayShort(next.localDate), 11, FontWeight.ExtraBold, Color.White.copy(alpha = 0.85f), lineHeight = 13)

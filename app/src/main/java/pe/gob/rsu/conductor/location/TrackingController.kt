@@ -28,6 +28,18 @@ enum class GpsStatus {
     ERROR,
 }
 
+/** Dónde está el vehículo respecto de su zona. */
+enum class ZoneStatus {
+    /** Todavía no se sabe: la zona no está dibujada o el vehículo aún no entró a ella (va camino a su zona). */
+    UNKNOWN,
+
+    /** Dentro de la zona (o a pocos metros de su borde). */
+    INSIDE,
+
+    /** Salió de la zona después de haber estado dentro. */
+    OUTSIDE,
+}
+
 /** Lo que muestra la pantalla del recorrido en curso. */
 data class TrackSnapshot(
     val active: Boolean = false,
@@ -51,6 +63,19 @@ data class TrackSnapshot(
     val fixReceivedAtMillis: Long = 0,
     val gps: GpsStatus = GpsStatus.SEARCHING,
     val uploadFailed: Boolean = false,
+    /** Dónde está respecto de su zona y, si salió, a cuántos metros (redondeados a 10) está de su borde. */
+    val zoneStatus: ZoneStatus = ZoneStatus.UNKNOWN,
+    val zoneDistanceM: Int = 0,
+    /** Cuántas veces salió de la zona: cada salida suma una y la pantalla avisa (vibra) una sola vez por salida. */
+    val zoneAlerts: Int = 0,
+    /** Recorrido en pausa (almuerzo, avería...): no se registra la ruta. */
+    val paused: Boolean = false,
+    val pauseReason: String? = null,
+    val pausedAtMillis: Long = 0,
+    /** Segundos de las pausas ya terminadas (la que está en curso se cuenta aparte, desde [pausedAtMillis]). */
+    val pausedBeforeS: Long = 0,
+    /** Incidencias reportadas en este recorrido. */
+    val incidentsCount: Int = 0,
 )
 
 /**
@@ -64,17 +89,81 @@ class TrackingController(private val repository: DriverRepository) {
     private val pending = ArrayDeque<TrackPoint>()
     private val lock = Mutex()
 
+    /**
+     * Empieza a seguir un recorrido. Si la app lo retoma (se cerró en medio del recorrido), trae lo que el servidor ya sabe:
+     * si está en pausa ([pausedAtMillis]), cuánto lleva en pausa ([pausedBeforeS]) y cuántas incidencias se reportaron.
+     */
     fun begin(
         tourId: Long, programmingId: Long, title: String, startedAtMillis: Long,
         zone: List<Pair<Double, Double>> = emptyList(), nowMillis: Long = System.currentTimeMillis(),
+        pausedAtMillis: Long? = null, pauseReason: String? = null, pausedBeforeS: Long = 0, incidentsCount: Int = 0,
     ) {
         pending.clear()
         jumps = 0
-        _state.value = TrackSnapshot(true, tourId, programmingId, title, startedAtMillis, zone, beganAtMillis = nowMillis)
+        insideStreak = 0
+        outsideStreak = 0
+        enteredZone = false
+        _state.value = TrackSnapshot(
+            true, tourId, programmingId, title, startedAtMillis, zone, beganAtMillis = nowMillis,
+            paused = pausedAtMillis != null, pauseReason = pauseReason, pausedAtMillis = pausedAtMillis ?: 0,
+            pausedBeforeS = pausedBeforeS, incidentsCount = incidentsCount,
+        )
     }
 
     /** Saltos seguidos que se ignoraron: si se repiten al comienzo, la primera lectura era la equivocada. */
     private var jumps = 0
+
+    /** Lecturas seguidas dentro y fuera de la zona (una sola lectura fuera no es una salida: el GPS tiembla). */
+    private var insideStreak = 0
+    private var outsideStreak = 0
+
+    /** Ya estuvo dentro de la zona: solo entonces salir de ella es una salida y no «va camino a su zona». */
+    private var enteredZone = false
+
+    /** El conductor puso el recorrido en pausa (o la app lo retoma así): no se registra la ruta hasta reanudar. */
+    fun pause(reason: String?, sinceMillis: Long = System.currentTimeMillis()) {
+        _state.update { if (it.active) it.copy(paused = true, pauseReason = reason, pausedAtMillis = sinceMillis) else it }
+    }
+
+    /** Reanudó el recorrido: lo que duró la pausa se suma al total de pausas. */
+    fun resume(addedSeconds: Long) {
+        _state.update {
+            if (it.active) it.copy(paused = false, pauseReason = null, pausedAtMillis = 0, pausedBeforeS = it.pausedBeforeS + addedSeconds.coerceAtLeast(0)) else it
+        }
+    }
+
+    /** Se reportó una incidencia. */
+    fun incidentReported() {
+        _state.update { if (it.active) it.copy(incidentsCount = it.incidentsCount + 1) else it }
+    }
+
+    /** Segundos en pausa hasta [nowMillis]: las pausas ya terminadas y, si hay una en curso, lo que lleva. */
+    fun pausedSeconds(s: TrackSnapshot, nowMillis: Long = System.currentTimeMillis()): Long =
+        s.pausedBeforeS + if (s.paused) ((nowMillis - s.pausedAtMillis) / 1000).coerceAtLeast(0) else 0
+
+    /**
+     * Compara la posición con la zona: tras [OUTSIDE_AFTER] lecturas seguidas fuera (y habiendo estado dentro antes) el vehículo
+     * «salió de la zona»; tras [INSIDE_AFTER] seguidas dentro, «volvió». Con la holgura de [Geo.ZONE_TOLERANCE_M].
+     */
+    private fun trackZone(point: GeoPoint) {
+        val zone = _state.value.zone
+        if (zone.size < 3) return
+
+        val inside = Geo.isWithinZone(zone, point.latitude, point.longitude)
+        if (inside) { insideStreak++; outsideStreak = 0 } else { outsideStreak++; insideStreak = 0 }
+        if (inside && insideStreak >= INSIDE_AFTER) enteredZone = true
+        val distance = if (inside) 0 else (Math.round(Geo.distanceToEdge(zone, point.latitude, point.longitude) / 10.0) * 10).toInt()
+
+        _state.update { s ->
+            when {
+                inside && insideStreak >= INSIDE_AFTER && s.zoneStatus != ZoneStatus.INSIDE -> s.copy(zoneStatus = ZoneStatus.INSIDE, zoneDistanceM = 0)
+                !inside && enteredZone && outsideStreak >= OUTSIDE_AFTER && s.zoneStatus != ZoneStatus.OUTSIDE ->
+                    s.copy(zoneStatus = ZoneStatus.OUTSIDE, zoneDistanceM = distance, zoneAlerts = s.zoneAlerts + 1)
+                !inside && s.zoneStatus == ZoneStatus.OUTSIDE -> s.copy(zoneDistanceM = distance)
+                else -> s
+            }
+        }
+    }
 
     /**
      * Recibe una posición del GPS. Devuelve true si entró a la ruta. Toda lectura se marca en el mapa como «mi ubicación» (así el
@@ -89,6 +178,12 @@ class TrackingController(private val repository: DriverRepository) {
 
         if ((point.accuracy ?: 0f) > MAX_ACCURACY_M) {
             _state.update { it.copy(fix = point, fixReceivedAtMillis = nowMillis, gps = GpsStatus.WEAK) }
+            return false
+        }
+
+        // En pausa se sigue mostrando dónde está el vehículo, pero la ruta no avanza ni se envía nada.
+        if (s.paused) {
+            _state.update { it.copy(fix = point, fixReceivedAtMillis = nowMillis, gps = GpsStatus.OK) }
             return false
         }
 
@@ -107,6 +202,7 @@ class TrackingController(private val repository: DriverRepository) {
                 )
             }
             enqueue(point)
+            trackZone(point)
             return true
         }
         jumps = 0
@@ -123,6 +219,7 @@ class TrackingController(private val repository: DriverRepository) {
             )
         }
         enqueue(point)
+        trackZone(point)
         return true
     }
 
@@ -176,6 +273,15 @@ class TrackingController(private val repository: DriverRepository) {
     }
 
     companion object {
+        /**
+         * Segundos de las pausas ya terminadas. El sistema informa el total de pausas incluyendo la que sigue abierta (hasta ahora):
+         * al retomar un recorrido en pausa hay que quitarle lo que lleva la abierta, que la app cuenta aparte desde que empezó.
+         */
+        fun closedPausedSeconds(reportedPausedS: Long, openPauseSinceMillis: Long?, nowMillis: Long): Long {
+            val open = if (openPauseSinceMillis != null) ((nowMillis - openPauseSinceMillis) / 1000).coerceAtLeast(0) else 0
+            return (reportedPausedS - open).coerceAtLeast(0)
+        }
+
         const val BATCH = 6
         const val MAX_PENDING = 5_000
 
@@ -187,5 +293,9 @@ class TrackingController(private val repository: DriverRepository) {
 
         /** «Al comienzo» = mientras el recorrido lleva este número de puntos o menos. */
         const val REBASE_WINDOW = 3
+
+        /** Lecturas seguidas fuera de la zona (unos 15 s) para avisar que salió, y dentro (unos 10 s) para darlo por vuelto. */
+        const val OUTSIDE_AFTER = 3
+        const val INSIDE_AFTER = 2
     }
 }

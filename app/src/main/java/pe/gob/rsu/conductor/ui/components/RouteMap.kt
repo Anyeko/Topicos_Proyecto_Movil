@@ -23,7 +23,9 @@ import org.osmdroid.views.overlay.CopyrightOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polygon
 import org.osmdroid.views.overlay.Polyline
+import org.osmdroid.views.overlay.TilesOverlay
 import pe.gob.rsu.conductor.R
+import pe.gob.rsu.conductor.ui.theme.LocalDarkTheme
 
 /** Una coordenada (latitud, longitud) para dibujar en el mapa. */
 typealias LatLng = Pair<Double, Double>
@@ -32,7 +34,7 @@ typealias LatLng = Pair<Double, Double>
  * Mapa de OpenStreetMap (osmdroid, sin llave) con la zona, la trayectoria del recorrido, el punto de inicio, el de fin y la
  * ubicación actual. Con [follow] el mapa acompaña a la ubicación actual; con [fitTrail] se ajusta a toda la trayectoria (y a la
  * zona, si la hay). Cada vez que cambia [zoneFocus] el mapa se ajusta a la zona. [accuracyM] dibuja el error de la ubicación
- * actual como un círculo. [topPaddingPx] y [bottomPaddingPx] son lo que tapan las tarjetas de arriba y abajo: los ajustes del
+ * actual como un círculo. [incidents] marca dónde ocurrió cada incidencia. [topPaddingPx] y [bottomPaddingPx] son lo que tapan las tarjetas de arriba y abajo: los ajustes del
  * mapa (a la zona o a la trayectoria) dejan todo a la vista fuera de ellas.
  */
 @Composable
@@ -42,6 +44,7 @@ fun RouteMap(
     current: LatLng? = null,
     accuracyM: Float? = null,
     zone: List<LatLng> = emptyList(),
+    incidents: List<LatLng> = emptyList(),
     zoneFocus: Int = 0,
     showStart: Boolean = false,
     showEnd: Boolean = false,
@@ -53,6 +56,7 @@ fun RouteMap(
 ) {
     val context = LocalContext.current
     val density = context.resources.displayMetrics.density
+    val dark = LocalDarkTheme.current
     val mapView = remember {
         MapView(context).apply {
             setTileSource(TileSourceFactory.MAPNIK)
@@ -100,6 +104,10 @@ fun RouteMap(
         },
         modifier = modifier,
         update = { map ->
+            // En el tema oscuro (turno de noche) el mapa se oscurece invirtiendo los colores de los mosaicos.
+            map.overlayManager.tilesOverlay.setColorFilter(if (dark) TilesOverlay.INVERT_COLORS else null)
+            map.overlayManager.tilesOverlay.loadingBackgroundColor = if (dark) 0xFF0B1220.toInt() else 0xFFEAEAEA.toInt()
+            map.overlayManager.tilesOverlay.loadingLineColor = if (dark) 0xFF182540.toInt() else 0xFFCCCCCC.toInt()
             map.overlays.clear()
             val points = trail.map { GeoPoint(it.first, it.second) }
             val zonePoints = zone.map { GeoPoint(it.first, it.second) }
@@ -158,6 +166,8 @@ fun RouteMap(
 
             if (showStart && points.isNotEmpty()) pin(points.first(), R.drawable.ic_pin_start)
             if (showEnd && points.size > 1) pin(points.last(), R.drawable.ic_pin_end)
+            // Dónde ocurrió cada incidencia reportada: un punto naranja.
+            incidents.forEach { dot(GeoPoint(it.first, it.second), 22, 0xFFEA580C.toInt(), 3, AColor.WHITE) }
             val here = current?.let { GeoPoint(it.first, it.second) }
             if (here != null) {
                 // El error del GPS se dibuja como un círculo: cuanto más grande, menos confiable es la posición.
@@ -221,6 +231,7 @@ fun RouteMap(
                 setAlignBottom(true)
                 setAlignRight(false)
                 setTextSize(9)
+                setTextColor(if (dark) AColor.WHITE else AColor.BLACK)
                 setOffset((8 * density).toInt(), bottomPaddingPx + (4 * density).toInt())
             })
             map.invalidate()

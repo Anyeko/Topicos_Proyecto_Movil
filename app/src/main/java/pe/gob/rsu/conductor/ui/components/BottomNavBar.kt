@@ -32,7 +32,7 @@ data class NavTab(val route: String, val label: String, val icon: ImageVector)
 /** Barra inferior con las cuatro secciones: Hoy, Programaciones, Historial y Perfil. */
 @Composable
 fun BottomNavBar(tabs: List<NavTab>, currentRoute: String?, onSelect: (String) -> Unit) {
-    Column(Modifier.fillMaxWidth().background(Color.White)) {
+    Column(Modifier.fillMaxWidth().background(RsuColors.Surface)) {
         HorizontalDivider(color = RsuColors.Line)
         Row(
             Modifier.fillMaxWidth().navigationBarsPadding().height(70.dp).padding(horizontal = 8.dp),
@@ -41,7 +41,7 @@ fun BottomNavBar(tabs: List<NavTab>, currentRoute: String?, onSelect: (String) -
         ) {
             tabs.forEach { tab ->
                 val selected = tab.route == currentRoute
-                val color = if (selected) RsuColors.Brand else Color(0xFF8795AB)
+                val color = if (selected) RsuColors.Brand else RsuColors.NavIdle
                 Column(
                     Modifier.weight(1f).clickable(remember { MutableInteractionSource() }, null) { onSelect(tab.route) },
                     horizontalAlignment = Alignment.CenterHorizontally,

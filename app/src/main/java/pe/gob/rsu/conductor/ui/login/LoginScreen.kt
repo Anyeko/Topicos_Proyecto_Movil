@@ -68,7 +68,7 @@ fun LoginScreen(onLoggedIn: () -> Unit) {
 
     LaunchedEffect(Unit) { vm.done.collect { onLoggedIn() } }
 
-    Box(Modifier.fillMaxSize().background(Color.White)) {
+    Box(Modifier.fillMaxSize().background(RsuColors.Surface)) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding()) {
             // Cabecera: foto del edificio municipal con degradado azul y el logo de la municipalidad.
             Box(Modifier.fillMaxWidth().height(396.dp)) {
@@ -95,7 +95,7 @@ fun LoginScreen(onLoggedIn: () -> Unit) {
 
             // Hoja blanca con el formulario.
             Column(
-                Modifier.offset(y = (-54).dp).fillMaxWidth().clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).background(Color.White)
+                Modifier.offset(y = (-54).dp).fillMaxWidth().clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).background(RsuColors.Surface)
                     .padding(start = 24.dp, end = 24.dp, top = 28.dp).navigationBarsPadding(),
             ) {
                 T("Bienvenido", 26, FontWeight.ExtraBold, lineHeight = 32)
@@ -177,7 +177,7 @@ private fun Field(
         keyboardActions = actions,
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = RsuColors.Brand, unfocusedBorderColor = RsuColors.FieldLine,
-            focusedContainerColor = Color.White, unfocusedContainerColor = RsuColors.Field,
+            focusedContainerColor = RsuColors.Surface, unfocusedContainerColor = RsuColors.Field,
             disabledContainerColor = RsuColors.Field, disabledBorderColor = RsuColors.FieldLine,
             focusedTextColor = RsuColors.Ink, unfocusedTextColor = RsuColors.Ink, disabledTextColor = RsuColors.Muted,
             cursorColor = RsuColors.Brand,

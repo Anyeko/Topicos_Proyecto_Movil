@@ -2,6 +2,7 @@ package pe.gob.rsu.conductor.ui.profile
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.Mail
 import androidx.compose.material.icons.rounded.Person
@@ -61,10 +63,19 @@ import pe.gob.rsu.conductor.ui.components.LocalSnackbar
 import pe.gob.rsu.conductor.ui.components.StatusChip
 import pe.gob.rsu.conductor.ui.components.T
 import pe.gob.rsu.conductor.ui.components.Tone
+import pe.gob.rsu.conductor.ui.theme.NightClock
 import pe.gob.rsu.conductor.ui.theme.RsuColors
+import pe.gob.rsu.conductor.ui.theme.ThemeMode
 
 class ProfileViewModel(private val container: AppContainer) : ViewModel() {
     val driver: StateFlow<Driver?> = container.session.driver.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** Cómo elige la app su tema (se guarda en el teléfono). */
+    val themeMode: StateFlow<ThemeMode> = container.session.themeMode.stateIn(viewModelScope, SharingStarted.Eagerly, ThemeMode.AUTO)
+
+    fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch { container.session.saveThemeMode(mode) }
+    }
 
     /** Hay un recorrido en curso: no se puede cerrar la sesión hasta finalizarlo. */
     val tourActive: Boolean get() = container.tracking.state.value.active
@@ -81,6 +92,7 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
 fun ProfileScreen(onLoggedOut: () -> Unit) {
     val vm = appViewModel { ProfileViewModel(it) }
     val driver by vm.driver.collectAsStateWithLifecycle()
+    val themeMode by vm.themeMode.collectAsStateWithLifecycle()
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
     var confirm by remember { mutableStateOf(false) }
@@ -112,6 +124,7 @@ fun ProfileScreen(onLoggedOut: () -> Unit) {
                     DataRow(Icons.Rounded.Call, "TELÉFONO", driver?.phone ?: "—")
                 }
             }
+            AppearanceCard(selected = themeMode, onSelect = vm::setThemeMode)
             AppCard(Modifier.fillMaxWidth(), radius = 18.dp) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     T("Versión de la app", 12, FontWeight.Bold, RsuColors.Muted)
@@ -141,6 +154,44 @@ fun ProfileScreen(onLoggedOut: () -> Unit) {
             BigButton("Cerrar sesión", onClick = { confirm = false; vm.logout(onLoggedOut) }, style = ButtonStyle.Stop, height = 52.dp, textSize = 15)
             Spacer(Modifier.height(10.dp))
             BigButton("Cancelar", onClick = { confirm = false }, style = ButtonStyle.Ghost, height = 48.dp, textSize = 14)
+        }
+    }
+}
+
+/** Apariencia: claro, oscuro o automático (oscuro en el turno de noche, de 22:00 a 06:00). */
+@Composable
+private fun AppearanceCard(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
+    AppCard(Modifier.fillMaxWidth(), radius = 18.dp) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(RsuColors.Brand50), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.DarkMode, null, tint = RsuColors.Brand, modifier = Modifier.size(18.dp))
+                }
+                Column {
+                    T("APARIENCIA", 11, FontWeight.Bold, RsuColors.Muted, lineHeight = 14)
+                    T("Tema de la aplicación", 14, FontWeight.ExtraBold, lineHeight = 19)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(RsuColors.Gray).padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                ThemeMode.entries.forEach { mode ->
+                    val on = mode == selected
+                    Box(
+                        Modifier.weight(1f).clip(RoundedCornerShape(11.dp)).background(if (on) RsuColors.Surface else Color.Transparent)
+                            .clickable { onSelect(mode) }.padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { T(mode.label, 13, FontWeight.ExtraBold, if (on) RsuColors.Brand else RsuColors.Muted) }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            T(
+                if (selected == ThemeMode.AUTO) "Pasa solo al tema oscuro de ${NightClock.NIGHT_STARTS_AT}:00 a 0${NightClock.NIGHT_ENDS_AT}:00, para el turno de noche."
+                else "Se mantiene siempre en el tema ${selected.label.lowercase()}.",
+                12, FontWeight.Medium, RsuColors.Muted, lineHeight = 17,
+            )
         }
     }
 }

@@ -16,6 +16,9 @@ import org.junit.Test
 import pe.gob.rsu.conductor.data.api.ApiClient
 import pe.gob.rsu.conductor.data.api.RsuApi
 import pe.gob.rsu.conductor.data.model.Driver
+import pe.gob.rsu.conductor.data.model.IncidentDraft
+import pe.gob.rsu.conductor.data.model.IncidentType
+import pe.gob.rsu.conductor.data.model.PauseReason
 import pe.gob.rsu.conductor.data.model.TrackPoint
 import pe.gob.rsu.conductor.data.repo.ApiException
 import pe.gob.rsu.conductor.data.repo.RemoteRepository
@@ -243,6 +246,142 @@ class RemoteRepositoryTest {
         assertEquals("Sin incidencias.", tour.observation)
         assertEquals(680L, tour.distanceM)
         assertEquals("""{"observation":"Sin incidencias."}""", server.takeRequest().body.readUtf8())
+    }
+
+    // ---- Pausa e incidencias ---------------------------------------------------------------------------------------------
+
+    private val pausedTour = """{"data":{"id":77,"programming_id":41,"started_at":"2026-11-07T05:56:10-05:00","finished_at":null,"observation":null,
+        "distance_m":0,"paused_at":"2026-11-07T09:30:00-05:00","pause_reason":"almuerzo","paused_s":0,"incidents_count":2}}"""
+
+    @Test
+    fun `pausar envia el motivo y devuelve el recorrido en pausa`() = runTest {
+        reply(pausedTour, 201)
+
+        val tour = repository.pauseTour(77, PauseReason.LUNCH)
+
+        assertTrue(tour.isPaused)
+        assertEquals("almuerzo", tour.pauseReason)
+        assertEquals(2, tour.incidentsCount)
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/tours/77/pause", request.path)
+        assertEquals("""{"reason":"almuerzo"}""", request.body.readUtf8())
+    }
+
+    @Test
+    fun `reanudar es un POST sin cuerpo y el recorrido vuelve a su marcha`() = runTest {
+        reply("""{"data":{"id":77,"programming_id":41,"started_at":"2026-11-07T05:56:10-05:00","finished_at":null,"distance_m":0,"paused_at":null,"pause_reason":null,"paused_s":2700}}""")
+
+        val tour = repository.resumeTour(77)
+
+        assertFalse(tour.isPaused)
+        assertEquals(2700L, tour.pausedS)
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/tours/77/resume", request.path)
+        // IIS rechaza un POST sin Content-Length: la app siempre lo manda.
+        assertEquals("0", request.getHeader("Content-Length"))
+    }
+
+    @Test
+    fun `una incidencia con foto y ubicacion se envia como formulario con archivo`() = runTest {
+        reply("""{"data":{"id":5,"type":"via_bloqueada","type_label":"Vía bloqueada","note":"Obras","latitude":-6.7835,"longitude":-79.8466,"reported_at":"2026-11-07T09:30:00-05:00","has_photo":true}}""", 201)
+        val photo = ByteArray(2048) { (it % 251).toByte() }
+
+        val incident = repository.reportIncident(
+            77,
+            IncidentDraft(IncidentType.BLOCKED_ROAD, "  Obras  ", -6.7835, -79.8466, photo, "3f1d0c5e-8f0a-4c35-9a52-0b7b8a1e6d11", "2026-11-07T14:30:00Z"),
+        )
+
+        assertEquals(5L, incident.id)
+        assertEquals("Vía bloqueada", incident.typeLabel)
+        assertTrue(incident.hasPhoto)
+        assertTrue(incident.hasLocation)
+
+        val request = server.takeRequest()
+        assertEquals("/api/v1/tours/77/incidents", request.path)
+        assertTrue(request.getHeader("Content-Type")!!.startsWith("multipart/form-data"))
+        val body = request.body.readUtf8()
+        assertTrue(body, body.contains("""name="type""""))
+        assertTrue(body, body.contains("via_bloqueada"))
+        assertTrue(body, body.contains("""name="note""""))
+        assertTrue("la nota va sin espacios sobrantes", body.contains("\r\n\r\nObras\r\n"))
+        // Siete decimales y punto decimal, nunca notación científica ni coma.
+        assertTrue(body, body.contains("-6.7835000"))
+        assertTrue(body, body.contains("-79.8466000"))
+        assertTrue(body, body.contains("""name="client_uuid""""))
+        assertTrue(body, body.contains("3f1d0c5e-8f0a-4c35-9a52-0b7b8a1e6d11"))
+        assertTrue(body, body.contains("""name="reported_at""""))
+        assertTrue(body, body.contains("""name="photo"; filename="incidencia.jpg""""))
+        assertTrue(body, body.contains("Content-Type: image/jpeg"))
+    }
+
+    @Test
+    fun `una incidencia sin foto, sin ubicacion y sin nota solo manda lo necesario`() = runTest {
+        reply("""{"data":{"id":6,"type":"otro","type_label":"Otro","reported_at":"2026-11-07T09:30:00-05:00","has_photo":false}}""", 201)
+
+        val incident = repository.reportIncident(77, IncidentDraft(IncidentType.OTHER, "   ", null, null, null, "11111111-2222-4333-8444-555555555555", "2026-11-07T14:30:00Z"))
+
+        assertFalse(incident.hasPhoto)
+        assertFalse(incident.hasLocation)
+        val body = server.takeRequest().body.readUtf8()
+        assertTrue(body, body.contains("""name="type""""))
+        assertFalse(body, body.contains("""name="note""""))
+        assertFalse(body, body.contains("""name="latitude""""))
+        assertFalse(body, body.contains("""name="longitude""""))
+        assertFalse(body, body.contains("""name="photo""""))
+    }
+
+    @Test
+    fun `si el servidor rechaza la incidencia se muestra su mensaje`() = runTest {
+        reply("""{"message":"El recorrido ya fue finalizado."}""", 422)
+
+        try {
+            repository.reportIncident(77, IncidentDraft(IncidentType.ACCIDENT, "", null, null, null, "11111111-2222-4333-8444-555555555555", "2026-11-07T14:30:00Z"))
+            fail("Debía avisar el error")
+        } catch (e: ApiException) {
+            assertEquals("El recorrido ya fue finalizado.", e.message)
+        }
+    }
+
+    @Test
+    fun `el detalle trae las pausas, las incidencias y cuanto fue dentro de la zona`() = runTest {
+        reply(
+            """{"data":{"id":77,"programming_id":41,"date":"2026-11-07","started_at":"2026-11-07T05:56:10-05:00",
+              "finished_at":"2026-11-07T13:57:00-05:00","zone":{"id":1,"name":"Zona Norte","polygon":[[-6.78,-79.85],[-6.78,-79.84],[-6.79,-79.845]]},
+              "vehicle":{"id":1,"name":"Camión 01","plate":"ABC-123"},"observation":"Listo","distance_m":680,"duration_s":28850,"status":"completado",
+              "paused_s":2700,"moving_s":26150,"inside_zone_pct":96,
+              "pauses":[{"reason":"almuerzo","reason_label":"Almuerzo o descanso","started_at":"2026-11-07T11:00:00-05:00","ended_at":"2026-11-07T11:45:00-05:00","seconds":2700}],
+              "incidents":[{"id":5,"type":"via_bloqueada","type_label":"Vía bloqueada","note":"Obras","latitude":-6.7835,"longitude":-79.8466,"reported_at":"2026-11-07T09:30:00-05:00","has_photo":true},
+                           {"id":6,"type":"otro","type_label":"Otro","note":null,"latitude":null,"longitude":null,"reported_at":"2026-11-07T10:00:00-05:00","has_photo":false}],
+              "points":[]}}""",
+        )
+
+        val detail = repository.tourDetail(77)
+
+        assertEquals(2700L, detail.pausedS)
+        assertEquals(26150L, detail.movingS)
+        assertEquals(96, detail.insideZonePct)
+        assertEquals("Almuerzo o descanso", detail.pauses.single().reasonLabel)
+        assertEquals(listOf("Vía bloqueada", "Otro"), detail.incidents.map { it.typeLabel })
+        assertTrue(detail.incidents[0].hasLocation)
+        assertFalse(detail.incidents[1].hasLocation)
+        assertEquals(3, detail.zone.outline.size)
+    }
+
+    @Test
+    fun `un detalle de un sistema anterior, sin esos campos, se lee igual`() = runTest {
+        reply(
+            """{"data":{"id":77,"programming_id":41,"date":"2026-11-07","started_at":"2026-11-07T05:56:10-05:00","finished_at":"2026-11-07T13:57:00-05:00",
+              "zone":{"id":1,"name":"Zona Norte"},"vehicle":{"id":1,"name":"Camión 01","plate":"ABC-123"},"distance_m":680,"duration_s":28850,"points":[]}}""",
+        )
+
+        val detail = repository.tourDetail(77)
+
+        assertNull(detail.insideZonePct)
+        assertTrue(detail.pauses.isEmpty())
+        assertTrue(detail.incidents.isEmpty())
+        assertEquals(0L, detail.pausedS)
     }
 
     // ---- Errores ---------------------------------------------------------------------------------------------------------

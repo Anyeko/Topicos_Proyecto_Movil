@@ -24,6 +24,11 @@ const val GPS_SEARCH_HINT_AFTER_MS = 20_000L
 fun gpsLabel(t: TrackSnapshot, nowMillis: Long, preciseGranted: Boolean = true): GpsLabel {
     val fix = t.fix
     return when {
+        // En pausa no se registra la ruta: no hay nada que decir del GPS salvo eso.
+        t.paused -> GpsLabel(
+            "En pausa", "En pausa", false,
+            "No se registra la ruta mientras el recorrido está en pausa. Reanúdelo al volver a la marcha.",
+        )
         t.gps == GpsStatus.OFF -> GpsLabel(
             "GPS apagado", "GPS apagado", true,
             "La ubicación del teléfono está apagada. Actívela para que se registre el recorrido.",

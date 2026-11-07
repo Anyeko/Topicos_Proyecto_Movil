@@ -188,6 +188,63 @@ puntos en orden cronológico**. `status` es `completado` o `en_curso`.
 El recorrido propio **iniciado y sin finalizar**, o `{"data": null}`. (La ruta se declara antes de `tours/{id}` y los
 identificadores solo aceptan números.)
 
+### 11. `POST /tours/{id}/pause`
+
+Pone el recorrido en pausa (almuerzo, avería...): la app deja de registrar la ruta y ese tiempo no cuenta como movimiento.
+
+```json
+{ "reason": "almuerzo" }
+```
+
+`reason` es obligatorio: `almuerzo`, `averia`, `combustible` u `otro`. `201` con `{"data": <Recorrido>}` si abrió la pausa; si ya
+estaba en pausa responde `200` con el mismo recorrido (la app puede reintentar sin abrir otra). `422` si el recorrido ya
+terminó o el motivo no es válido; `404` si no es suyo.
+
+### 12. `POST /tours/{id}/resume`
+
+Sin cuerpo. Cierra la pausa en curso y devuelve el recorrido (`200`). Si no estaba en pausa no pasa nada (también `200`).
+`422` si el recorrido ya terminó.
+
+El **Recorrido** (en `tour` de «hoy», en `start`, `pause`, `resume`, `finish` y `active`) trae además:
+
+```json
+{ "paused_at": "2026-11-07T09:30:00-05:00", "pause_reason": "almuerzo", "paused_s": 1200, "incidents_count": 2 }
+```
+
+`paused_at` y `pause_reason` son `null` si el recorrido sigue su marcha. **`paused_s` incluye la pausa que sigue abierta (hasta
+ahora)**: al retomar un recorrido en pausa la app le resta lo que lleva la abierta. Al finalizar, una pausa abierta se cierra.
+
+### 13. `POST /tours/{id}/incidents`
+
+Reporta una incidencia del recorrido en curso con su ubicación y, si hay, una foto. Va como **formulario con archivo**
+(`multipart/form-data`), no como JSON:
+
+| Campo | Obligatorio | Detalle |
+|---|---|---|
+| `type` | sí | `via_bloqueada`, `falla_vehiculo`, `residuos_acumulados`, `accidente` u `otro` |
+| `note` | no | Hasta 300 caracteres; vacía se guarda como nula |
+| `latitude`, `longitude` | no | Van juntas; con siete decimales y punto decimal |
+| `reported_at` | no | Cuándo ocurrió (ISO 8601); por defecto, ahora |
+| `client_uuid` | no | Lo genera la app por reporte: si **reintenta** el envío, el servidor responde `200` con la incidencia que ya guardó y no la duplica |
+| `photo` | no | JPEG o PNG de hasta 6 MB (la app la reduce a 1 280 px y calidad 80, unos 300 KB) |
+
+`201` con `{"data": {"id", "type", "type_label", "note", "latitude", "longitude", "reported_at", "has_photo"}}`. `422` si el
+recorrido ya terminó o un campo no es válido. **La foto no se baja a la app** (`has_photo` solo dice si hay una): se guarda en
+un disco privado y la entrega el panel web a quien tiene permiso.
+
+### Lo que suma el detalle (`GET /tours/{id}`)
+
+```json
+{ "paused_s": 2700, "moving_s": 26150, "inside_zone_pct": 96,
+  "pauses": [ { "reason": "almuerzo", "reason_label": "Almuerzo o descanso", "started_at": "…", "ended_at": "…", "seconds": 2700 } ],
+  "incidents": [ { "id": 5, "type": "via_bloqueada", "type_label": "Vía bloqueada", "note": "Obras", "latitude": -6.78, "longitude": -79.84,
+                   "reported_at": "…", "has_photo": true } ] }
+```
+
+`moving_s` es la duración sin las pausas. `inside_zone_pct` es el porcentaje de los puntos que están dentro de la zona **o a lo
+sumo a 50 m de su borde** (el perímetro se dibuja a mano y el GPS tiene su error; la app usa la misma holgura para avisar que el
+vehículo salió de la zona); es `null` si la zona no está dibujada o no hay puntos.
+
 ## Base de datos
 
 ```
@@ -195,9 +252,12 @@ tours       id, programming_id (único, FK con borrado en cascada), driver_id (F
             observation null (500), distance_m default 0, timestamps
 tourpoints  id, tour_id (FK, cascada), latitude decimal(10,7), longitude decimal(10,7), accuracy null, speed null,
             recorded_at datetime(3);  único (tour_id, recorded_at)
+incidents   id, tour_id (FK, cascada), type, note null (300), latitude null, longitude null, photo_path null,
+            client_uuid null, reported_at, timestamps;  único (tour_id, client_uuid)
+tourpauses  id, tour_id (FK, cascada), reason, started_at, ended_at null (abierta = en curso), timestamps
 ```
 
-Migración: `2026_11_07_000001_create_tours_tables` (idempotente).
+Migraciones: `2026_11_07_000001_create_tours_tables` y `2026_11_08_000001_create_incidents_and_tourpauses_tables` (idempotentes).
 
 ## Efectos en el panel web
 
