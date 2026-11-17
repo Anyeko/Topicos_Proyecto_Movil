@@ -23,9 +23,11 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.Mail
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -51,7 +53,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import pe.gob.rsu.conductor.AppContainer
 import pe.gob.rsu.conductor.BuildConfig
+import pe.gob.rsu.conductor.data.model.Citizen
 import pe.gob.rsu.conductor.data.model.Driver
+import pe.gob.rsu.conductor.data.model.Role
 import pe.gob.rsu.conductor.ui.appViewModel
 import pe.gob.rsu.conductor.ui.components.AppCard
 import pe.gob.rsu.conductor.ui.components.BigButton
@@ -68,7 +72,14 @@ import pe.gob.rsu.conductor.ui.theme.RsuColors
 import pe.gob.rsu.conductor.ui.theme.ThemeMode
 
 class ProfileViewModel(private val container: AppContainer) : ViewModel() {
+    /** Qué cuenta tiene la sesión abierta: conductor, ayudante o ciudadano. */
+    val role: Role = container.session.role ?: Role.DRIVER
+
+    /** Los datos de la cuenta del personal (conductor o ayudante). */
     val driver: StateFlow<Driver?> = container.session.driver.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** Los datos del ciudadano (con su zona). */
+    val citizen: StateFlow<Citizen?> = container.session.citizen.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** Cómo elige la app su tema (se guarda en el teléfono). */
     val themeMode: StateFlow<ThemeMode> = container.session.themeMode.stateIn(viewModelScope, SharingStarted.Eagerly, ThemeMode.AUTO)
@@ -77,8 +88,8 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.session.saveThemeMode(mode) }
     }
 
-    /** Hay un recorrido en curso: no se puede cerrar la sesión hasta finalizarlo. */
-    val tourActive: Boolean get() = container.tracking.state.value.active
+    /** Hay un recorrido en curso: no se puede cerrar la sesión hasta finalizarlo (solo el conductor registra la ruta). */
+    val tourActive: Boolean get() = role == Role.DRIVER && container.tracking.state.value.active
 
     fun logout(onDone: () -> Unit) {
         viewModelScope.launch {
@@ -88,14 +99,22 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
     }
 }
 
+/**
+ * El perfil de cualquiera de los tres tipos de cuenta: el conductor ve su licencia y su teléfono, el ayudante su teléfono y el
+ * ciudadano su zona (que puede cambiar con [onChangeZone]).
+ */
 @Composable
-fun ProfileScreen(onLoggedOut: () -> Unit) {
+fun ProfileScreen(onLoggedOut: () -> Unit, onChangeZone: () -> Unit = {}) {
     val vm = appViewModel { ProfileViewModel(it) }
     val driver by vm.driver.collectAsStateWithLifecycle()
+    val citizen by vm.citizen.collectAsStateWithLifecycle()
     val themeMode by vm.themeMode.collectAsStateWithLifecycle()
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
     var confirm by remember { mutableStateOf(false) }
+
+    val name = citizen?.fullName ?: driver?.fullName ?: ""
+    val initials = citizen?.initials ?: driver?.initials ?: ""
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         GradientHeader(Modifier.fillMaxWidth(), bottomRadius = 34.dp) {
@@ -103,11 +122,15 @@ fun ProfileScreen(onLoggedOut: () -> Unit) {
                 Box(
                     Modifier.size(88.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.18f)).border(3.dp, Color.White.copy(alpha = 0.65f), CircleShape),
                     contentAlignment = Alignment.Center,
-                ) { T(driver?.initials ?: "", 32, FontWeight.ExtraBold, Color.White) }
+                ) { T(initials, 32, FontWeight.ExtraBold, Color.White) }
                 Spacer(Modifier.height(10.dp))
-                T(driver?.fullName ?: "", 22, FontWeight.ExtraBold, Color.White, lineHeight = 27)
+                T(name, 22, FontWeight.ExtraBold, Color.White, lineHeight = 27)
                 Spacer(Modifier.height(6.dp))
-                StatusChip("Conductor", Tone.OnDark, Icons.Rounded.LocalShipping)
+                when (vm.role) {
+                    Role.DRIVER -> StatusChip("Conductor", Tone.OnDark, Icons.Rounded.LocalShipping)
+                    Role.ASSISTANT -> StatusChip("Ayudante", Tone.OnDark, Icons.Rounded.Groups)
+                    Role.CITIZEN -> StatusChip("Ciudadano", Tone.OnDark, Icons.Rounded.Person)
+                }
             }
         }
 
@@ -115,13 +138,23 @@ fun ProfileScreen(onLoggedOut: () -> Unit) {
             Spacer(Modifier.height(2.dp))
             AppCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                    DataRow(Icons.Rounded.Badge, "DNI", driver?.dni ?: "—")
-                    HorizontalDivider(color = RsuColors.Line)
-                    DataRow(Icons.Rounded.Mail, "CORREO", driver?.email ?: "—")
-                    HorizontalDivider(color = RsuColors.Line)
-                    DataRow(Icons.Rounded.Person, "LICENCIA DE CONDUCIR", driver?.license ?: "—")
-                    HorizontalDivider(color = RsuColors.Line)
-                    DataRow(Icons.Rounded.Call, "TELÉFONO", driver?.phone ?: "—")
+                    if (vm.role == Role.CITIZEN) {
+                        DataRow(Icons.Rounded.Badge, "DNI", citizen?.dni ?: "—")
+                        HorizontalDivider(color = RsuColors.Line)
+                        DataRow(Icons.Rounded.Mail, "CORREO", citizen?.email ?: "—")
+                        HorizontalDivider(color = RsuColors.Line)
+                        DataRow(Icons.Rounded.Place, "MI ZONA", citizen?.zone?.name ?: "Sin zona elegida", action = "Cambiar", onAction = onChangeZone)
+                    } else {
+                        DataRow(Icons.Rounded.Badge, "DNI", driver?.dni ?: "—")
+                        HorizontalDivider(color = RsuColors.Line)
+                        DataRow(Icons.Rounded.Mail, "CORREO", driver?.email ?: "—")
+                        if (vm.role == Role.DRIVER) {
+                            HorizontalDivider(color = RsuColors.Line)
+                            DataRow(Icons.Rounded.Person, "LICENCIA DE CONDUCIR", driver?.license ?: "—")
+                        }
+                        HorizontalDivider(color = RsuColors.Line)
+                        DataRow(Icons.Rounded.Call, "TELÉFONO", driver?.phone ?: "—")
+                    }
                 }
             }
             AppearanceCard(selected = themeMode, onSelect = vm::setThemeMode)
@@ -196,15 +229,19 @@ private fun AppearanceCard(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
     }
 }
 
+/** Un dato del perfil. Con [action] lleva un enlace a su derecha («Cambiar»). */
 @Composable
-private fun DataRow(icon: ImageVector, label: String, value: String) {
+private fun DataRow(icon: ImageVector, label: String, value: String, action: String? = null, onAction: () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(RsuColors.Brand50), contentAlignment = Alignment.Center) {
             Icon(icon, null, tint = RsuColors.Brand, modifier = Modifier.size(18.dp))
         }
-        Column {
+        Column(Modifier.weight(1f)) {
             T(label, 11, FontWeight.Bold, RsuColors.Muted, lineHeight = 14)
             T(value, 14, FontWeight.ExtraBold, lineHeight = 19)
+        }
+        if (action != null) {
+            T(action, 13, FontWeight.ExtraBold, RsuColors.Brand700, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onAction).padding(8.dp))
         }
     }
 }

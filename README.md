@@ -1,8 +1,30 @@
 
 # RSU Conductor — app móvil
 
-Aplicación Android para el **conductor del camión recolector** del Sistema de Gestión de Residuos Sólidos de la
-Municipalidad de José Leonardo Ortiz. Complementa el panel web del sistema RSU.
+Aplicación Android del Sistema de Gestión de Residuos Sólidos de la Municipalidad de José Leonardo Ortiz. Complementa el
+panel web del sistema RSU. Es **una sola app con tres tipos de cuenta**: el ingreso es el mismo y la app muestra lo que
+corresponde según quién entra.
+
+| Cuenta | Quién es | Qué ve |
+|---|---|---|
+| **Conductor** | Personal de calle (lo crea la municipalidad) | Todo lo de la sección «Conductor»: inicia, pausa y finaliza el recorrido |
+| **Ayudante** | Personal de calle | Solo consulta: sus programaciones, su asistencia, el historial de su cuadrilla y el **recorrido en vivo**; no inicia nada |
+| **Ciudadano** | Vecino que se registra solo desde la app | Las programaciones de **su zona**, el seguimiento del recorrido y la calificación del servicio |
+
+## Ciudadano
+
+- **Crear cuenta de ciudadano** desde el ingreso: DNI, nombres, apellidos, correo, contraseña y zona. La zona se **detecta con la
+  ubicación** del teléfono (se comprueba en cuál perímetro está) o se **elige de la lista** si el vecino está en otro lugar.
+- **Programaciones de mi zona** por mes: cada día muestra el **turno** (por ejemplo «06:00 – 14:00»; el camión no pasa a una hora
+  exacta) y si el recorrido ya salió, está en pausa o terminó. El detalle suma el vehículo y el personal.
+- **Seguimiento del recorrido** en un mapa que se actualiza cada 5 segundos: la zona, la ruta ya hecha y la última posición del camión
+  (con un aviso si pasaron varios minutos sin señal).
+- **Calificar el servicio** de un recorrido terminado (de 1 a 5 estrellas y un comentario opcional; una vez por recorrido, se puede
+  corregir).
+- **Historial** de recorridos de su zona con el promedio de estrellas de los vecinos y el detalle de cada uno.
+- Cambiar de zona y cerrar sesión desde el **Perfil**.
+
+## Conductor
 
 El conductor puede:
 

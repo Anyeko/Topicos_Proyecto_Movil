@@ -8,19 +8,29 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import pe.gob.rsu.conductor.data.api.ApiClient
 import pe.gob.rsu.conductor.data.api.RsuApi
-import pe.gob.rsu.conductor.data.model.Driver
+import pe.gob.rsu.conductor.data.model.Account
+import pe.gob.rsu.conductor.data.model.Citizen
+import pe.gob.rsu.conductor.data.model.CitizenProgramming
+import pe.gob.rsu.conductor.data.model.CitizenTourSummary
 import pe.gob.rsu.conductor.data.model.FinishRequest
 import pe.gob.rsu.conductor.data.model.HistoryResponse
 import pe.gob.rsu.conductor.data.model.Incident
 import pe.gob.rsu.conductor.data.model.IncidentDraft
 import pe.gob.rsu.conductor.data.model.LoginRequest
+import pe.gob.rsu.conductor.data.model.LoginResponse
 import pe.gob.rsu.conductor.data.model.PauseReason
 import pe.gob.rsu.conductor.data.model.PauseRequest
 import pe.gob.rsu.conductor.data.model.PointsRequest
 import pe.gob.rsu.conductor.data.model.Programming
+import pe.gob.rsu.conductor.data.model.RatingRequest
+import pe.gob.rsu.conductor.data.model.RatingSummary
+import pe.gob.rsu.conductor.data.model.RegisterRequest
 import pe.gob.rsu.conductor.data.model.Tour
 import pe.gob.rsu.conductor.data.model.TourDetail
+import pe.gob.rsu.conductor.data.model.TourFollow
 import pe.gob.rsu.conductor.data.model.TrackPoint
+import pe.gob.rsu.conductor.data.model.Zone
+import pe.gob.rsu.conductor.data.model.ZoneRequest
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -30,14 +40,50 @@ import java.io.IOException
 import java.time.YearMonth
 import java.util.Locale
 
-/** Repositorio que habla con el servidor Laravel del sistema. */
-class RemoteRepository(private val api: RsuApi, private val session: SessionStorage) : DriverRepository {
+/** Repositorio que habla con el servidor Laravel del sistema, para el personal de calle y para el ciudadano. */
+class RemoteRepository(private val api: RsuApi, private val session: SessionStorage) : DriverRepository, CitizenRepository {
 
-    override suspend fun login(email: String, password: String): Driver {
+    override suspend fun login(email: String, password: String): Account {
         val response = call { api.login(LoginRequest(email.trim(), password)) }
-        session.save(response.token, response.driver)
-        return response.driver
+        return open(response)
     }
+
+    /** Guarda la sesión con lo que respondió el ingreso o el registro (el tipo de cuenta decide qué datos trae). */
+    private suspend fun open(response: LoginResponse): Account {
+        val account = try {
+            Account.of(response)
+        } catch (e: IllegalStateException) {
+            // El servidor respondió un tipo de cuenta sin sus datos: es una respuesta que la app no entiende.
+            throw ApiException("El sistema respondió algo que la app no entiende. Intente de nuevo o avise a soporte.")
+        }
+        session.save(response.token, account)
+        return account
+    }
+
+    // ---- Ciudadano ------------------------------------------------------------------------------------------------------
+
+    override suspend fun register(form: RegisterRequest): Account = open(call { api.register(form) })
+
+    override suspend fun zones(): List<Zone> = call { api.zones().data }
+
+    override suspend fun me(): Citizen = call { api.citizenMe().data }
+
+    override suspend fun changeZone(zoneId: Long): Citizen = call { api.changeZone(ZoneRequest(zoneId)).data }
+
+    override suspend fun programmings(month: YearMonth): List<CitizenProgramming> = call { api.citizenProgrammings(month.toString()).data }
+
+    override suspend fun programming(id: Long): CitizenProgramming = call { api.citizenProgramming(id).data }
+
+    override suspend fun tours(month: YearMonth): List<CitizenTourSummary> = call { api.citizenTours(month.toString()).data }
+
+    override suspend fun follow(tourId: Long, after: Long): TourFollow = call { api.citizenTour(tourId, after).data }
+
+    override suspend fun rate(tourId: Long, stars: Int, comment: String): RatingSummary =
+        call { api.rateTour(tourId, RatingRequest(stars, comment.trim().ifEmpty { null })).data }
+
+    // ---- Personal de calle ----------------------------------------------------------------------------------------------
+
+    override suspend fun track(tourId: Long, after: Long): TourFollow = call { api.track(tourId, after).data }
 
     override suspend fun logout() {
         runCatching { api.logout() }

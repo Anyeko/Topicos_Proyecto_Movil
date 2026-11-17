@@ -84,4 +84,16 @@ object Fmt {
         hour < 19 -> "Buenas tardes"
         else -> "Buenas noches"
     }
+
+    /** «4.5» (con punto, como en el panel); «—» si nadie lo calificó. */
+    fun stars(average: Double?): String = if (average == null) "—" else String.format(Locale.US, "%.1f", average)
+
+    /** «4.5 (124)» o «Sin calificaciones». */
+    fun rating(average: Double?, count: Int): String = if (average == null || count == 0) "Sin calificaciones" else "${stars(average)} ($count)"
+
+    /** «06:00 - 14:00» */
+    fun range(start: String, end: String): String = "$start - $end"
+
+    /** «Turno: Mañana (06:00 - 14:00)» sin el prefijo: «Mañana (06:00 - 14:00)». */
+    fun shift(name: String, start: String, end: String): String = "$name (${range(start, end)})"
 }

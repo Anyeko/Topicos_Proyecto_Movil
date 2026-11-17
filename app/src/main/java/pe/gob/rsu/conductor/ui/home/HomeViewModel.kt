@@ -15,6 +15,7 @@ import pe.gob.rsu.conductor.AppContainer
 import pe.gob.rsu.conductor.data.model.ActiveTour
 import pe.gob.rsu.conductor.data.model.Driver
 import pe.gob.rsu.conductor.data.model.Programming
+import pe.gob.rsu.conductor.data.model.Role
 import pe.gob.rsu.conductor.data.model.Tour
 import pe.gob.rsu.conductor.data.repo.ApiException
 import pe.gob.rsu.conductor.location.TrackingController
@@ -117,6 +118,8 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
 
     /** Si la app se cerró en medio de un recorrido, se retoma sola al abrirla. */
     private suspend fun resumeIfNeeded(today: Programming?) {
+        // Solo el conductor registra la ruta con su teléfono: el ayudante, aunque el recorrido de su cuadrilla esté en curso, no.
+        if (container.session.role != Role.DRIVER) return
         val tour = today?.activeTour ?: return
         if (autoResumed) return
         autoResumed = true

@@ -1,6 +1,7 @@
 package pe.gob.rsu.conductor.data.repo
 
 import kotlinx.coroutines.delay
+import pe.gob.rsu.conductor.data.model.Account
 import pe.gob.rsu.conductor.data.model.CrewMember
 import pe.gob.rsu.conductor.data.model.Driver
 import pe.gob.rsu.conductor.data.model.HistoryResponse
@@ -12,14 +13,17 @@ import pe.gob.rsu.conductor.data.model.PauseInfo
 import pe.gob.rsu.conductor.data.model.PauseReason
 import pe.gob.rsu.conductor.data.model.Presence
 import pe.gob.rsu.conductor.data.model.Programming
+import pe.gob.rsu.conductor.data.model.Role
 import pe.gob.rsu.conductor.data.model.Shift
 import pe.gob.rsu.conductor.data.model.TrackPoint
 import pe.gob.rsu.conductor.data.model.Tour
 import pe.gob.rsu.conductor.data.model.TourDetail
+import pe.gob.rsu.conductor.data.model.TourFollow
 import pe.gob.rsu.conductor.data.model.TourSummary
 import pe.gob.rsu.conductor.data.model.Vehicle
 import pe.gob.rsu.conductor.data.model.Zone
 import pe.gob.rsu.conductor.data.session.SessionStore
+import pe.gob.rsu.conductor.util.Fmt
 import pe.gob.rsu.conductor.util.Geo
 import java.time.DayOfWeek
 import java.time.Instant
@@ -36,13 +40,12 @@ import java.time.ZoneId
 class DemoRepository(private val session: SessionStore) : DriverRepository {
 
     private val driver = Driver(1, "Juan", "Pérez", "Juan Pérez", "12345678", "juan.perez@rsu.test", "987654321", "Q12345678")
-    private val zones = listOf(
-        Zone(1, "Zona Norte", "José Leonardo Ortiz · Chiclayo", DemoRoute.zoneOutline()),
-        Zone(2, "Zona Centro", "José Leonardo Ortiz · Chiclayo", DemoRoute.zoneOutline()),
-        Zone(3, "Zona Sur", "José Leonardo Ortiz · Chiclayo", DemoRoute.zoneOutline()),
-    )
-    private val vehicles = listOf(Vehicle(1, "Camión 01", "ABC-123"), Vehicle(3, "Camión 03", "DEF-456"), Vehicle(5, "Camión 05", "GHI-789"))
-    private val shifts = listOf(Shift(1, "Mañana", "06:00", "14:00"), Shift(2, "Tarde", "14:00", "22:00"), Shift(3, "Noche", "22:00", "06:00"))
+
+    /** El ayudante de demostración: entra con un correo que diga «ayudante» (o con el de Carlos o Luis). */
+    private val assistant = Driver(2, "Carlos", "López", "Carlos López", "87654321", "carlos.lopez@rsu.test", "987000111", null)
+    private val zones = DemoData.zones
+    private val vehicles = DemoData.vehicles
+    private val shifts = DemoData.shifts
 
     /** Instante de la primera consulta del día; el último ayudante «marca asistencia» pasado cierto tiempo. */
     private var firstTodayAt = 0L
@@ -60,16 +63,48 @@ class DemoRepository(private val session: SessionStore) : DriverRepository {
         seedHistory()
     }
 
-    override suspend fun login(email: String, password: String): Driver {
+    override suspend fun login(email: String, password: String): Account {
         delay(700)
         if (email.isBlank() || password.isBlank()) throw ApiException("Ingrese su correo y su contraseña.")
         if (!email.contains('@')) throw ApiException("El correo no es válido.")
-        session.save("demo-token", driver)
-        return driver
+        val lower = email.lowercase()
+        // En la demostración el tipo de cuenta lo da el correo: «ciudadano» o «vecino» entra como vecino, «ayudante» como ayudante.
+        val account = when {
+            "ciudadan" in lower || "vecino" in lower -> Account(Role.CITIZEN, citizen = DemoData.citizen)
+            "ayudante" in lower || "carlos" in lower || "luis" in lower -> Account(Role.ASSISTANT, driver = assistant)
+            else -> Account(Role.DRIVER, driver = driver)
+        }
+        session.save("demo-token", account)
+        return account
     }
 
     override suspend fun logout() {
         session.clear()
+    }
+
+    /** El ayudante ve la misma programación, pero «tú» es él y nunca puede iniciarla. */
+    private fun forViewer(p: Programming): Programming {
+        if (session.role != Role.ASSISTANT) return p
+        return p.copy(
+            crew = p.crew.map { it.copy(you = it.id == assistant.id) },
+            canStart = false,
+            blockedReason = if (p.canStart) "Solo el conductor inicia el recorrido." else p.blockedReason,
+        )
+    }
+
+    /** El recorrido en vivo (o el de hoy ya terminado) para seguirlo sin manejarlo. */
+    override suspend fun track(tourId: Long, after: Long): TourFollow {
+        delay(250)
+        val tour = active?.takeIf { it.id == tourId } ?: finished?.takeIf { it.id == tourId }
+            ?: throw ApiException("No se encontró lo que busca.")
+        val programming = todayProgramming()
+        val points = sentPoints[tourId].orEmpty().ifEmpty { DemoData.simulatedPoints(Fmt.millis(tour.startedAt)) }
+        return DemoData.follow(
+            id = tour.id, programmingId = programming.id, date = programming.date, startedAt = tour.startedAt, finishedAt = tour.finishedAt,
+            zone = programming.zone, vehicle = programming.vehicle, schedule = programming.schedule,
+            driver = "Juan Pérez", assistants = listOf("Carlos López", "Luis García"), points = points, after = after,
+            paused = tour.isPaused, distanceM = tour.distanceM.takeIf { tour.finishedAt != null },
+        )
     }
 
     override suspend fun upcoming(): List<Programming> {
@@ -90,13 +125,13 @@ class DemoRepository(private val session: SessionStore) : DriverRepository {
                 crew = crew(luisPresent = false, withPresence = false),
             )
         }
-        return list
+        return list.map(::forViewer)
     }
 
     override suspend fun today(): Programming? {
         delay(350)
         if (firstTodayAt == 0L) firstTodayAt = System.currentTimeMillis()
-        return todayProgramming()
+        return forViewer(todayProgramming())
     }
 
     override suspend fun startTour(programmingId: Long): Tour {
@@ -279,11 +314,11 @@ object DemoRoute {
      * Perímetro de las zonas de demostración, como lista de [latitud, longitud]: un rectángulo que rodea la ruta simulada pero deja
      * fuera su extremo este, para que en la demostración el vehículo salga de la zona y se vea el aviso.
      */
-    fun zoneOutline(): List<List<Double>> {
+    fun zoneOutline(latShift: Double = 0.0): List<List<Double>> {
         val path = path(rows = 6)
         val pad = 0.0012
-        val south = path.minOf { it.first } - pad
-        val north = path.maxOf { it.first } + pad
+        val south = path.minOf { it.first } - pad + latShift
+        val north = path.maxOf { it.first } + pad + latShift
         val west = path.minOf { it.second } - pad
         val east = BASE_LNG + 6 * STEP
         return listOf(listOf(south, west), listOf(south, east), listOf(north, east), listOf(north, west))

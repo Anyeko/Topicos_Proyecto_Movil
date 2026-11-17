@@ -126,7 +126,7 @@ class ModelsTest {
     @Test
     fun `solicitudes que envia la app`() {
         val login = json.encodeToString(LoginRequest("a@b.c", "clave"))
-        assertTrue(login.contains("\"device_name\":\"app-conductor\""))
+        assertTrue(login.contains("\"device_name\":\"app-rsu\""))
         assertEquals("""{"observation":"Sin incidencias."}""", json.encodeToString(FinishRequest("Sin incidencias.")))
     }
 

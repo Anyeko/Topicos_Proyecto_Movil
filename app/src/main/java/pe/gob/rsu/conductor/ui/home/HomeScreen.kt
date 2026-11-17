@@ -101,7 +101,14 @@ import java.time.LocalTime
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(onOpenTour: () -> Unit, onOpenTourDetail: (Long) -> Unit, onGoPrograms: () -> Unit) {
+fun HomeScreen(
+    onOpenTour: () -> Unit,
+    onOpenTourDetail: (Long) -> Unit,
+    onGoPrograms: () -> Unit,
+    /** El ayudante ve la misma pantalla pero solo mira: no inicia el recorrido, lo sigue en vivo ([onFollow]). */
+    assistant: Boolean = false,
+    onFollow: (Long) -> Unit = {},
+) {
     val context = LocalContext.current
     val vm = appViewModel { HomeViewModel(it) }
     val s by vm.state.collectAsStateWithLifecycle()
@@ -135,7 +142,8 @@ fun HomeScreen(onOpenTour: () -> Unit, onOpenTourDetail: (Long) -> Unit, onGoPro
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         vm.reload()
-        if (BatteryOptimization.shouldAsk(BatteryOptimization.isRestricted(context), container.batteryPromptShown)) {
+        // El ahorro de batería solo le importa al conductor: es quien registra la ruta con el teléfono.
+        if (!assistant && BatteryOptimization.shouldAsk(BatteryOptimization.isRestricted(context), container.batteryPromptShown)) {
             container.batteryPromptShown = true
             batteryDialog = true
         }
@@ -144,8 +152,9 @@ fun HomeScreen(onOpenTour: () -> Unit, onOpenTourDetail: (Long) -> Unit, onGoPro
     val today = s.today
 
     // Mientras falta que alguien marque asistencia, «Hoy» se actualiza solo cada 30 s (solo con la pantalla a la vista): el botón de
-    // iniciar se habilita sin que el conductor tenga que deslizar para actualizar.
-    val poll = HomeRefresh.shouldPoll(today)
+    // iniciar se habilita sin que el conductor tenga que deslizar para actualizar. El ayudante, además, se entera así de que el
+    // conductor ya inició el recorrido (aparece «Ver recorrido en vivo») y de cuándo termina.
+    val poll = if (assistant) today != null && !today.isFinished && today.localDate == LocalDate.now() else HomeRefresh.shouldPoll(today)
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(poll, lifecycleOwner) {
         if (poll) {
@@ -161,7 +170,7 @@ fun HomeScreen(onOpenTour: () -> Unit, onOpenTourDetail: (Long) -> Unit, onGoPro
     Box(Modifier.fillMaxSize()) {
         PullToRefreshBox(isRefreshing = s.refreshing, onRefresh = vm::refresh, modifier = Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                HomeHeader(s.driver, s.upcoming, today, online = !s.offline)
+                HomeHeader(s.driver, s.upcoming, today, online = !s.offline, fallbackName = if (assistant) "Ayudante" else "Conductor")
                 Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Spacer(Modifier.height(2.dp))
                     DateLine(s.updatedAt, onRefresh = vm::refresh)
@@ -172,7 +181,7 @@ fun HomeScreen(onOpenTour: () -> Unit, onOpenTourDetail: (Long) -> Unit, onGoPro
                         today == null && s.error != null -> ErrorCard(s.error!!, vm::refresh)
                         today == null -> NoProgramToday(s.upcoming.firstOrNull { it.localDate.isAfter(LocalDate.now()) }, onGoPrograms)
                         else -> {
-                            StatusBanner(today)
+                            StatusBanner(today, assistant)
                             ServiceCard(today)
                             CrewCard(today)
                         }
@@ -188,11 +197,19 @@ fun HomeScreen(onOpenTour: () -> Unit, onOpenTourDetail: (Long) -> Unit, onGoPro
                     .background(Brush.verticalGradient(listOf(RsuColors.Bg.copy(alpha = 0f), RsuColors.Bg, RsuColors.Bg)))
                     .padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 12.dp),
             ) {
-                CtaArea(
-                    today = today, checking = s.checking, starting = s.starting,
-                    onStart = vm::requestStart, onResume = vm::resumeTour,
-                    onDetail = { today.tour?.let { onOpenTourDetail(it.id) } },
-                )
+                if (assistant) {
+                    AssistantCta(
+                        today = today,
+                        onFollow = { today.tour?.let { onFollow(it.id) } },
+                        onDetail = { today.tour?.let { onOpenTourDetail(it.id) } },
+                    )
+                } else {
+                    CtaArea(
+                        today = today, checking = s.checking, starting = s.starting,
+                        onStart = vm::requestStart, onResume = vm::resumeTour,
+                        onDetail = { today.tour?.let { onOpenTourDetail(it.id) } },
+                    )
+                }
             }
         }
     }
@@ -256,7 +273,7 @@ private fun permissionsToAsk(): Array<String> = buildList {
 // ---- cabecera --------------------------------------------------------------------------------------------------
 
 @Composable
-private fun HomeHeader(driver: Driver?, upcoming: List<Programming>, today: Programming?, online: Boolean) {
+private fun HomeHeader(driver: Driver?, upcoming: List<Programming>, today: Programming?, online: Boolean, fallbackName: String = "Conductor") {
     GradientHeader(Modifier.fillMaxWidth()) {
         Column(Modifier.statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 14.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -266,7 +283,7 @@ private fun HomeHeader(driver: Driver?, upcoming: List<Programming>, today: Prog
                     }
                     Column {
                         T(Fmt.greeting(LocalTime.now().hour) + ",", 13, FontWeight.SemiBold, Color.White.copy(alpha = 0.78f), lineHeight = 16)
-                        T(driver?.fullName ?: "Conductor", 19, FontWeight.ExtraBold, Color.White, lineHeight = 24, maxLines = 1)
+                        T(driver?.fullName ?: fallbackName, 19, FontWeight.ExtraBold, Color.White, lineHeight = 24, maxLines = 1)
                     }
                 }
                 Row {
@@ -327,11 +344,16 @@ private fun DateLine(updatedAt: LocalTime?, onRefresh: () -> Unit) {
 // ---- tarjetas --------------------------------------------------------------------------------------------------
 
 @Composable
-private fun StatusBanner(p: Programming) {
+private fun StatusBanner(p: Programming, assistant: Boolean = false) {
     val active = p.activeTour
+    val me = p.crew.firstOrNull { it.you }
+    val today = p.localDate == LocalDate.now()
     val (tone, icon, text) = when {
         p.isFinished -> Triple(Tone.Ok, Icons.Rounded.CheckCircle, "Recorrido finalizado a las ${Fmt.time(p.tour?.finishedAt)}")
         active != null -> Triple(Tone.Brand, Icons.Rounded.Route, "Recorrido en curso desde las ${Fmt.time(active.startedAt)}")
+        // El ayudante no inicia nada: lo que le importa es si él ya marcó su asistencia y si el conductor ya puede salir.
+        assistant && today && me != null && !me.present -> Triple(Tone.Warn, Icons.Rounded.Schedule, "Usted aún no marcó su asistencia")
+        assistant && p.allPresent -> Triple(Tone.Ok, Icons.Rounded.CheckCircle, "Todo el personal asistió: falta que el conductor inicie el recorrido")
         p.canStart -> Triple(Tone.Ok, Icons.Rounded.CheckCircle, "Todo el personal asistió")
         p.missing.isNotEmpty() && p.localDate == LocalDate.now() ->
             Triple(Tone.Warn, Icons.Rounded.Schedule, if (p.missing.size == 1) "Falta 1 persona por marcar asistencia" else "Faltan ${p.missing.size} personas por marcar asistencia")
@@ -446,6 +468,28 @@ private fun CtaArea(
                 Spacer(Modifier.height(6.dp))
                 T(
                     if (today.missing.isNotEmpty()) "Se habilita cuando todo el personal esté presente" else (today.blockedReason ?: "No disponible por ahora"),
+                    12, FontWeight.SemiBold, RsuColors.Muted, modifier = Modifier.fillMaxWidth(), align = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Lo que puede hacer el ayudante con el recorrido de hoy: verlo en vivo mientras el conductor lo hace, o su detalle cuando termina.
+ * No hay botón de iniciar: eso es solo del conductor, y se le dice.
+ */
+@Composable
+private fun AssistantCta(today: Programming, onFollow: () -> Unit, onDetail: () -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        when {
+            today.isFinished -> BigButton("Ver detalle del recorrido", onClick = onDetail, icon = Icons.Rounded.Route)
+            today.activeTour != null -> BigButton("Ver recorrido en vivo", onClick = onFollow, icon = Icons.Rounded.Route)
+            else -> {
+                BigButton("Esperando al conductor", onClick = {}, style = ButtonStyle.Off, icon = Icons.Rounded.Lock)
+                Spacer(Modifier.height(6.dp))
+                T(
+                    "Solo el conductor inicia el recorrido. Cuando salga, aquí podrá verlo en vivo.",
                     12, FontWeight.SemiBold, RsuColors.Muted, modifier = Modifier.fillMaxWidth(), align = TextAlign.Center,
                 )
             }

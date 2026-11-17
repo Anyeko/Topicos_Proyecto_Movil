@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.viewinterop.AndroidView
@@ -30,12 +31,18 @@ import pe.gob.rsu.conductor.ui.theme.LocalDarkTheme
 /** Una coordenada (latitud, longitud) para dibujar en el mapa. */
 typealias LatLng = Pair<Double, Double>
 
+/** Una zona dibujada en el mapa junto a otras (la pantalla de elegir zona): al tocarla se avisa con su [id]. */
+data class MapZone(val id: Long, val outline: List<LatLng>)
+
 /**
  * Mapa de OpenStreetMap (osmdroid, sin llave) con la zona, la trayectoria del recorrido, el punto de inicio, el de fin y la
  * ubicación actual. Con [follow] el mapa acompaña a la ubicación actual; con [fitTrail] se ajusta a toda la trayectoria (y a la
  * zona, si la hay). Cada vez que cambia [zoneFocus] el mapa se ajusta a la zona. [accuracyM] dibuja el error de la ubicación
  * actual como un círculo. [incidents] marca dónde ocurrió cada incidencia. [topPaddingPx] y [bottomPaddingPx] son lo que tapan las tarjetas de arriba y abajo: los ajustes del
  * mapa (a la zona o a la trayectoria) dejan todo a la vista fuera de ellas.
+ *
+ * [truck] es el camión recolector (la última posición que registró la app del conductor) y se dibuja encima de todo. [otherZones]
+ * son las demás zonas, en un tono suave detrás de [zone]; tocar una avisa con [onZoneClick].
  */
 @Composable
 fun RouteMap(
@@ -44,8 +51,12 @@ fun RouteMap(
     current: LatLng? = null,
     accuracyM: Float? = null,
     zone: List<LatLng> = emptyList(),
+    otherZones: List<MapZone> = emptyList(),
     incidents: List<LatLng> = emptyList(),
+    truck: LatLng? = null,
     zoneFocus: Int = 0,
+    centerOn: LatLng? = null,
+    centerTick: Int = 0,
     showStart: Boolean = false,
     showEnd: Boolean = false,
     follow: Boolean = false,
@@ -53,6 +64,7 @@ fun RouteMap(
     topPaddingPx: Int = 0,
     bottomPaddingPx: Int = 0,
     onUserMoved: () -> Unit = {},
+    onZoneClick: (Long) -> Unit = {},
 ) {
     val context = LocalContext.current
     val density = context.resources.displayMetrics.density
@@ -92,6 +104,7 @@ fun RouteMap(
 
     val firstFit = remember { booleanArrayOf(false) }
     val handledZoneFocus = remember { intArrayOf(0) }
+    val handledCenter = remember { intArrayOf(0) }
     val centeredOnMe = remember { booleanArrayOf(false) }
 
     AndroidView(
@@ -102,7 +115,8 @@ fun RouteMap(
             }
             mapView
         },
-        modifier = modifier,
+        // El mapa se recorta a su propia área: al ajustarse a una zona osmdroid podía dibujar por encima de los controles de arriba.
+        modifier = modifier.clipToBounds(),
         update = { map ->
             // En el tema oscuro (turno de noche) el mapa se oscurece invirtiendo los colores de los mosaicos.
             map.overlayManager.tilesOverlay.setColorFilter(if (dark) TilesOverlay.INVERT_COLORS else null)
@@ -111,6 +125,22 @@ fun RouteMap(
             map.overlays.clear()
             val points = trail.map { GeoPoint(it.first, it.second) }
             val zonePoints = zone.map { GeoPoint(it.first, it.second) }
+
+            // Las demás zonas, en un tono suave y detrás de todo: tocar una la elige.
+            otherZones.filter { it.outline.size >= 3 }.forEach { other ->
+                map.overlays.add(Polygon(map).apply {
+                    setPoints(other.outline.map { GeoPoint(it.first, it.second) })
+                    fillPaint.color = 0x1A0372AE
+                    outlinePaint.color = 0xAA0372AE.toInt()
+                    outlinePaint.strokeWidth = 2f * density
+                    outlinePaint.strokeJoin = Paint.Join.ROUND
+                    infoWindow = null
+                    setOnClickListener { _, _, _ ->
+                        onZoneClick(other.id)
+                        true
+                    }
+                })
+            }
 
             // La zona va primero para que la ruta y la ubicación se dibujen encima.
             if (zonePoints.size >= 3) {
@@ -141,11 +171,11 @@ fun RouteMap(
                 })
             }
 
-            fun pin(point: GeoPoint, res: Int) {
+            fun pin(point: GeoPoint, res: Int, centered: Boolean = false) {
                 map.overlays.add(Marker(map).apply {
                     position = point
                     icon = ContextCompat.getDrawable(context, res)
-                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                    setAnchor(Marker.ANCHOR_CENTER, if (centered) Marker.ANCHOR_CENTER else Marker.ANCHOR_BOTTOM)
                     infoWindow = null
                 })
             }
@@ -184,6 +214,8 @@ fun RouteMap(
                 }
                 dot(here, 24, 0xFF0372AE.toInt(), 3, AColor.WHITE)
             }
+            // El camión va al final para quedar por encima de la ruta y de la ubicación.
+            truck?.let { pin(GeoPoint(it.first, it.second), R.drawable.ic_pin_truck, centered = true) }
 
             fun fitTo(all: List<GeoPoint>, animated: Boolean) {
                 map.post {
@@ -207,10 +239,21 @@ fun RouteMap(
                 }
             }
 
+            val otherPoints = otherZones.flatMap { z -> z.outline.map { GeoPoint(it.first, it.second) } }
+            val truckPoint = truck?.let { GeoPoint(it.first, it.second) }
+
+            // «Centrar en…» (mi ubicación, el camión): cada vez que sube [centerTick] el mapa se acerca a ese punto.
+            if (centerTick != handledCenter[0] && centerOn != null) {
+                handledCenter[0] = centerTick
+                map.controller.setZoom(maxOf(map.zoomLevelDouble, CENTER_MIN_ZOOM))
+                map.controller.animateTo(GeoPoint(centerOn.first, centerOn.second))
+            }
+
             when {
-                fitTrail && (points.isNotEmpty() || zonePoints.isNotEmpty()) -> if (!firstFit[0]) {
+                // El primer ajuste (a toda la trayectoria, la zona y el camión) se hace una sola vez; después ya no tapa los demás.
+                fitTrail && !firstFit[0] && (points.isNotEmpty() || zonePoints.isNotEmpty() || otherPoints.isNotEmpty()) -> {
                     firstFit[0] = true
-                    fitTo(points + zonePoints, false)
+                    fitTo(points + zonePoints + otherPoints + listOfNotNull(truckPoint), false)
                 }
                 zoneFocus != handledZoneFocus[0] && zonePoints.isNotEmpty() -> {
                     handledZoneFocus[0] = zoneFocus
@@ -248,6 +291,9 @@ private const val MAX_TILE_SCALE = 2f
 
 /** Zoom con el que abre el mapa y al que vuelve al encontrar la ubicación (con la escala de arriba, unas pocas calles a la vista). */
 private const val START_ZOOM = 17.4
+
+/** Al centrar en un punto el mapa se acerca al menos hasta este zoom (unas pocas calles a la vista). */
+private const val CENTER_MIN_ZOOM = 16.5
 
 /** Por debajo de este error (m) no se dibuja el círculo: el punto ya dice todo. */
 private const val MIN_ACCURACY_CIRCLE_M = 8f

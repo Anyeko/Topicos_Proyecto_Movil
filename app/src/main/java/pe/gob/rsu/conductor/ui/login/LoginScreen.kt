@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mail
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import pe.gob.rsu.conductor.R
+import pe.gob.rsu.conductor.data.model.Account
 import pe.gob.rsu.conductor.ui.appViewModel
 import pe.gob.rsu.conductor.ui.components.BigButton
 import pe.gob.rsu.conductor.ui.components.ButtonStyle
@@ -61,12 +63,12 @@ import pe.gob.rsu.conductor.ui.components.Tone
 import pe.gob.rsu.conductor.ui.theme.RsuColors
 
 @Composable
-fun LoginScreen(onLoggedIn: () -> Unit) {
+fun LoginScreen(onLoggedIn: (Account) -> Unit, onRegister: () -> Unit) {
     val vm = appViewModel { LoginViewModel(it) }
     val state by vm.state.collectAsStateWithLifecycle()
     val focus = LocalFocusManager.current
 
-    LaunchedEffect(Unit) { vm.done.collect { onLoggedIn() } }
+    LaunchedEffect(Unit) { vm.done.collect { onLoggedIn(it) } }
 
     Box(Modifier.fillMaxSize().background(RsuColors.Surface)) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding()) {
@@ -86,7 +88,7 @@ fun LoginScreen(onLoggedIn: () -> Unit) {
                         Image(painterResource(R.drawable.logo_municipalidad), "Municipalidad Distrital de José Leonardo Ortiz", Modifier.width(232.dp), contentScale = ContentScale.FillWidth)
                     }
                     Spacer(Modifier.height(18.dp))
-                    StatusChip("APP DEL CONDUCTOR", Tone.OnDark, Icons.Rounded.LocalShipping)
+                    StatusChip("SISTEMA RSU", Tone.OnDark, Icons.Rounded.LocalShipping)
                     Spacer(Modifier.height(12.dp))
                     T("Recolección de residuos", 25, FontWeight.ExtraBold, Color.White, lineHeight = 30)
                     T("Sistema de Gestión de Residuos Sólidos", 13, FontWeight.SemiBold, Color.White.copy(alpha = 0.78f))
@@ -100,7 +102,7 @@ fun LoginScreen(onLoggedIn: () -> Unit) {
             ) {
                 T("Bienvenido", 26, FontWeight.ExtraBold, lineHeight = 32)
                 Spacer(Modifier.height(4.dp))
-                T("Ingrese con la cuenta que le entregó la municipalidad.", 14, FontWeight.Medium, RsuColors.Muted, lineHeight = 21)
+                T("Ingrese con su correo y su contraseña: la cuenta del personal que le entregó la municipalidad o la de vecino.", 14, FontWeight.Medium, RsuColors.Muted, lineHeight = 21)
                 Spacer(Modifier.height(20.dp))
 
                 T("Correo electrónico", 12, FontWeight.ExtraBold, RsuColors.Text)
@@ -139,9 +141,17 @@ fun LoginScreen(onLoggedIn: () -> Unit) {
                     onClick = { focus.clearFocus(); vm.submit() },
                     style = if (state.loading) ButtonStyle.Off else ButtonStyle.Brand,
                 )
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(18.dp))
+                // Los vecinos se registran solos: el personal recibe su cuenta de la municipalidad.
                 T(
-                    "¿No puede ingresar? Consulte con su supervisor.", 12, FontWeight.SemiBold, RsuColors.Muted,
+                    "¿Vive en el distrito y todavía no tiene cuenta?", 13, FontWeight.SemiBold, RsuColors.Muted,
+                    modifier = Modifier.fillMaxWidth(), align = TextAlign.Center,
+                )
+                Spacer(Modifier.height(8.dp))
+                BigButton("Crear cuenta de ciudadano", onClick = onRegister, style = ButtonStyle.Ghost, icon = Icons.Rounded.PersonAdd, height = 50.dp, textSize = 14)
+                Spacer(Modifier.height(14.dp))
+                T(
+                    "¿Es parte del personal y no puede ingresar? Consulte con su supervisor.", 12, FontWeight.SemiBold, RsuColors.Muted,
                     modifier = Modifier.fillMaxWidth(), align = TextAlign.Center,
                 )
                 Spacer(Modifier.height(32.dp))

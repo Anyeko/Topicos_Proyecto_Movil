@@ -6,7 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import pe.gob.rsu.conductor.data.model.Driver
+import pe.gob.rsu.conductor.data.model.Account
 import pe.gob.rsu.conductor.data.model.HistoryResponse
 import pe.gob.rsu.conductor.data.model.Incident
 import pe.gob.rsu.conductor.data.model.IncidentDraft
@@ -15,6 +15,7 @@ import pe.gob.rsu.conductor.data.model.Programming
 import pe.gob.rsu.conductor.data.model.TrackPoint
 import pe.gob.rsu.conductor.data.model.Tour
 import pe.gob.rsu.conductor.data.model.TourDetail
+import pe.gob.rsu.conductor.data.model.TourFollow
 import pe.gob.rsu.conductor.data.repo.ApiException
 import pe.gob.rsu.conductor.data.repo.DriverRepository
 import java.time.YearMonth
@@ -29,7 +30,8 @@ private class FakeRepository : DriverRepository {
         batches += points
     }
 
-    override suspend fun login(email: String, password: String): Driver = error("no se usa")
+    override suspend fun login(email: String, password: String): Account = error("no se usa")
+    override suspend fun track(tourId: Long, after: Long): TourFollow = error("no se usa")
     override suspend fun logout() = Unit
     override suspend fun upcoming(): List<Programming> = emptyList()
     override suspend fun today(): Programming? = null

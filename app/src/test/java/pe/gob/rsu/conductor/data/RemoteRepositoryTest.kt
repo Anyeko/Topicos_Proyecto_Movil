@@ -15,31 +15,16 @@ import org.junit.Before
 import org.junit.Test
 import pe.gob.rsu.conductor.data.api.ApiClient
 import pe.gob.rsu.conductor.data.api.RsuApi
+import pe.gob.rsu.conductor.data.model.Account
 import pe.gob.rsu.conductor.data.model.Driver
 import pe.gob.rsu.conductor.data.model.IncidentDraft
 import pe.gob.rsu.conductor.data.model.IncidentType
 import pe.gob.rsu.conductor.data.model.PauseReason
+import pe.gob.rsu.conductor.data.model.Role
 import pe.gob.rsu.conductor.data.model.TrackPoint
 import pe.gob.rsu.conductor.data.repo.ApiException
 import pe.gob.rsu.conductor.data.repo.RemoteRepository
-import pe.gob.rsu.conductor.data.session.SessionStorage
 import java.time.YearMonth
-
-/** Una sesión en memoria. */
-private class MemorySession : SessionStorage {
-    var token: String? = null
-    var driver: Driver? = null
-
-    override suspend fun save(token: String, driver: Driver) {
-        this.token = token
-        this.driver = driver
-    }
-
-    override suspend fun clear() {
-        token = null
-        driver = null
-    }
-}
 
 /**
  * La app hablando con un servidor simulado que responde exactamente lo que responde la API de Laravel (ver
@@ -193,11 +178,13 @@ class RemoteRepositoryTest {
         )
         reply("""{"data":[]}""")
 
-        val driver = repository.login("  juan.perez@rsu.test ", "clave")
+        val account = repository.login("  juan.perez@rsu.test ", "clave")
         repository.upcoming()
 
-        assertEquals("Juan Pérez", driver.fullName)
+        assertEquals(Role.DRIVER, account.role)
+        assertEquals("Juan Pérez", account.driver?.fullName)
         assertEquals("7|abc", session.token)
+        assertEquals(Role.DRIVER, session.account?.role)
 
         val login = server.takeRequest()
         assertEquals("POST", login.method)
@@ -206,7 +193,7 @@ class RemoteRepositoryTest {
         assertEquals("application/json", login.getHeader("Accept"))
         val body = login.body.readUtf8()
         assertTrue(body, body.contains(""""email":"juan.perez@rsu.test""""))
-        assertTrue(body, body.contains(""""device_name":"app-conductor""""))
+        assertTrue(body, body.contains(""""device_name":"app-rsu""""))
 
         assertEquals("Bearer 7|abc", server.takeRequest().getHeader("Authorization"))
     }
@@ -452,12 +439,12 @@ class RemoteRepositoryTest {
 
     @Test
     fun `cerrar sesion limpia la sesion aunque el servidor no responda`() = runTest {
-        session.save("7|abc", Driver(12, "Juan", "Pérez", "Juan Pérez", email = "j@rsu.test"))
+        session.save("7|abc", Account(Role.DRIVER, driver = Driver(12, "Juan", "Pérez", "Juan Pérez", email = "j@rsu.test")))
         server.shutdown()
 
         repository.logout()
 
         assertNull(session.token)
-        assertNull(session.driver)
+        assertNull(session.account)
     }
 }

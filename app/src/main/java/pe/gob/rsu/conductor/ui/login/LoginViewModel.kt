@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import pe.gob.rsu.conductor.AppContainer
 import pe.gob.rsu.conductor.BuildConfig
+import pe.gob.rsu.conductor.data.model.Account
 import pe.gob.rsu.conductor.data.repo.ApiException
 
 data class LoginState(
@@ -24,8 +25,8 @@ class LoginViewModel(private val container: AppContainer) : ViewModel() {
     private val _state = MutableStateFlow(LoginState())
     val state: StateFlow<LoginState> = _state.asStateFlow()
 
-    /** Se emite cuando el ingreso fue exitoso. */
-    val done = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    /** Se emite cuando el ingreso fue exitoso, con la cuenta que entró (conductor, ayudante o ciudadano: cada una abre su navegación). */
+    val done = MutableSharedFlow<Account>(extraBufferCapacity = 1)
 
     fun onEmail(value: String) = _state.update { it.copy(email = value, error = null) }
     fun onPassword(value: String) = _state.update { it.copy(password = value, error = null) }
@@ -41,9 +42,9 @@ class LoginViewModel(private val container: AppContainer) : ViewModel() {
         _state.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
             try {
-                container.repository.login(s.email, s.password)
+                val account = container.repository.login(s.email, s.password)
                 _state.update { it.copy(loading = false) }
-                done.emit(Unit)
+                done.emit(account)
             } catch (e: ApiException) {
                 _state.update { it.copy(loading = false, error = e.message) }
             }
