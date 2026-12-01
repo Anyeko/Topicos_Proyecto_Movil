@@ -11,3 +11,7 @@ local.properties
 *.apk
 *.aab
 /build.log
+.kotlin/
+
+# Configuración de Firebase de cada despliegue (se descarga de la consola; ver docs/FIREBASE.md)
+/app/google-services.json
