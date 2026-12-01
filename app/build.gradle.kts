@@ -15,6 +15,12 @@ val localProps = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.exists()) file.inputStream().use { load(it) }
 }
+// Firebase (notificaciones push). El archivo app/google-services.json se descarga de la consola de Firebase (ver docs/FIREBASE.md) y NO
+// viene en el repositorio. Sin él la app compila y funciona igual, solo que sin notificaciones push.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 val apiBaseUrl: String = localProps.getProperty("apiBaseUrl") ?: "https://topicos2026.duckdns.org/api/v1/"
 val demoMode: Boolean = (localProps.getProperty("demoMode") ?: "false").toBoolean()
 
@@ -82,6 +88,10 @@ dependencies {
 
     implementation("org.osmdroid:osmdroid-android:6.1.20")
     implementation("com.google.android.gms:play-services-location:21.3.0")
+
+    // Notificaciones push (Firebase Cloud Messaging). La BOM fija las versiones de todas las librerías de Firebase.
+    implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
+    implementation("com.google.firebase:firebase-messaging")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")

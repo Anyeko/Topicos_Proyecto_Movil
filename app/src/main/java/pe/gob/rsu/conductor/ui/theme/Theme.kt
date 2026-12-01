@@ -24,7 +24,7 @@ val LocalDarkTheme = compositionLocalOf { false }
 private fun pick(light: Long, dark: Long): Color = Color(if (LocalDarkTheme.current) dark else light)
 
 /**
- * Paleta del panel web del sistema RSU, en su versión clara y en una oscura para el turno de noche. Cada color se lee en una
+ * Paleta del panel web de WALL-E (el sistema RSU), en su versión clara y en una oscura para el turno de noche. Cada color se lee en una
  * función composable: cambia solo al cambiar el tema, sin tocar las pantallas.
  *
  * Los extremos de los degradados de los botones y las cabeceras ([BrandDeep], [OkDeep], [BadDeep]) son iguales en los dos temas: ahí

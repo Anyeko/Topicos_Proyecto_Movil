@@ -89,6 +89,9 @@ class TrackingController(private val repository: DriverRepository) {
     private val pending = ArrayDeque<TrackPoint>()
     private val lock = Mutex()
 
+    /** Cuándo se le mandó algo al sistema por última vez (un lote de puntos o el «sigo aquí» de un vehículo detenido). */
+    private var lastSentAtMillis = 0L
+
     /**
      * Empieza a seguir un recorrido. Si la app lo retoma (se cerró en medio del recorrido), trae lo que el servidor ya sabe:
      * si está en pausa ([pausedAtMillis]), cuánto lleva en pausa ([pausedBeforeS]) y cuántas incidencias se reportaron.
@@ -99,6 +102,7 @@ class TrackingController(private val repository: DriverRepository) {
         pausedAtMillis: Long? = null, pauseReason: String? = null, pausedBeforeS: Long = 0, incidentsCount: Int = 0,
     ) {
         pending.clear()
+        lastSentAtMillis = nowMillis
         jumps = 0
         insideStreak = 0
         outsideStreak = 0
@@ -208,6 +212,16 @@ class TrackingController(private val repository: DriverRepository) {
         jumps = 0
 
         val distance = if (previous == null) 0.0 else Geo.distance(previous.latitude, previous.longitude, point.latitude, point.longitude)
+
+        // Vehículo detenido: el GPS «tiembla» unos metros aunque no se mueva. Se sigue marcando dónde está, pero esa lectura no se
+        // suma a la ruta ni a la distancia ni se envía (ensuciaría el mapa con un garabato y la distancia con metros que no se
+        // recorrieron). Se compara con el último punto de la ruta, así que un avance lento acaba registrándose al sumar el umbral.
+        if (previous != null && !Geo.hasMoved(distance, point.accuracy, point.speedMs)) {
+            _state.update { it.copy(fix = point, fixReceivedAtMillis = nowMillis, gps = GpsStatus.OK, speedKmh = point.speedMs?.let { v -> v * 3.6 } ?: 0.0) }
+            trackZone(point)
+            return false
+        }
+
         val speedKmh = point.speedMs?.let { it * 3.6 } ?: if (previous == null) 0.0 else {
             val seconds = (point.timeMillis - previous.timeMillis) / 1000.0
             if (seconds > 0) distance / seconds * 3.6 else 0.0
@@ -249,22 +263,65 @@ class TrackingController(private val repository: DriverRepository) {
         }
     }
 
-    fun shouldFlush(): Boolean = synchronized(pending) { pending.size >= BATCH }
+    private fun pendingCount(): Int = synchronized(pending) { pending.size }
+
+    /**
+     * ¿Toca enviar algo al sistema? Sí cuando se juntó un lote ([BATCH]) o, si hay puntos pendientes, cuando pasaron [FLUSH_EVERY_MS]
+     * desde el último envío (si no, un vehículo detenido con 2 o 3 puntos nunca llegaría al lote y el panel no lo vería). Y si no hay
+     * nada nuevo (el vehículo está detenido) cada [HEARTBEAT_EVERY_MS], para decir «sigo aquí»: ver [sendDue].
+     */
+    fun shouldFlush(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (!_state.value.active) return false
+        val queued = pendingCount()
+        val sinceLastSent = nowMillis - lastSentAtMillis
+        return when {
+            queued >= BATCH -> true
+            queued > 0 -> sinceLastSent >= FLUSH_EVERY_MS
+            else -> sinceLastSent >= HEARTBEAT_EVERY_MS && canPing()
+        }
+    }
+
+    /** Se puede avisar «sigo aquí»: hay una lectura confiable y el recorrido no está en pausa (la pausa ya le dice al sistema por qué no hay posiciones). */
+    private fun canPing(): Boolean {
+        val s = _state.value
+        val fix = s.fix
+        return s.active && !s.paused && fix != null && (fix.accuracy ?: 0f) <= MAX_ACCURACY_M
+    }
+
+    /**
+     * Manda lo que toque: el lote pendiente o, si no hay puntos nuevos (vehículo detenido), su última lectura. El sistema no guarda esa
+     * lectura si el vehículo no se movió, pero la anota como señal de la app: así el panel no da por perdido a un camión que sigue
+     * reportando desde el mismo lugar (y, si es la primera, ya muestra dónde está).
+     */
+    suspend fun sendDue(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (!shouldFlush(nowMillis)) return true
+        return if (pendingCount() > 0) flush(nowMillis) else ping(nowMillis)
+    }
+
+    private suspend fun ping(nowMillis: Long): Boolean = lock.withLock {
+        val fix = _state.value.fix?.takeIf { canPing() } ?: return@withLock true
+        send(_state.value.tourId, listOf(fix.toTrackPoint()), nowMillis) { }
+    }
 
     /** Envía los puntos acumulados. Si falla, quedan guardados para el siguiente intento. */
-    suspend fun flush(): Boolean = lock.withLock {
+    suspend fun flush(nowMillis: Long = System.currentTimeMillis()): Boolean = lock.withLock {
         val batch = synchronized(pending) { pending.toList() }
         if (batch.isEmpty()) return@withLock true
-        val tourId = _state.value.tourId
-        try {
-            repository.sendPoints(tourId, batch)
+        send(_state.value.tourId, batch, nowMillis) {
             synchronized(pending) { repeat(batch.size.coerceAtMost(pending.size)) { pending.removeFirst() } }
-            _state.update { it.copy(uploadFailed = false) }
-            true
-        } catch (e: Exception) {
-            _state.update { it.copy(uploadFailed = true) }
-            false
         }
+    }
+
+    /** Un envío al sistema: si sale bien anota cuándo y corre [onSent]; si falla avisa y deja todo para reintentar. */
+    private suspend fun send(tourId: Long, points: List<TrackPoint>, nowMillis: Long, onSent: () -> Unit): Boolean = try {
+        repository.sendPoints(tourId, points)
+        onSent()
+        lastSentAtMillis = nowMillis
+        _state.update { it.copy(uploadFailed = false) }
+        true
+    } catch (e: Exception) {
+        _state.update { it.copy(uploadFailed = true) }
+        false
     }
 
     fun end() {
@@ -284,6 +341,12 @@ class TrackingController(private val repository: DriverRepository) {
 
         const val BATCH = 6
         const val MAX_PENDING = 5_000
+
+        /** Cada cuánto se envía lo pendiente aunque no llegue a un lote (el panel y los vecinos ven al camión con este retraso como máximo). */
+        const val FLUSH_EVERY_MS = 10_000L
+
+        /** Cada cuánto un vehículo detenido, sin puntos nuevos, le dice al sistema que la app sigue reportando. */
+        const val HEARTBEAT_EVERY_MS = 30_000L
 
         /** Una lectura con más de estos metros de error no sirve para trazar la ruta. */
         const val MAX_ACCURACY_M = 100f

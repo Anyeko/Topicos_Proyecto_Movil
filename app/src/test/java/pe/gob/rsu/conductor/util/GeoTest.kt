@@ -106,4 +106,35 @@ class GeoTest {
         assertEquals(null, Geo.insidePercent(box, emptyList()))
         assertEquals(null, Geo.insidePercent(emptyList(), points))
     }
+
+    // ---- Vehículo detenido (el GPS «tiembla» aunque no se mueva) ----------------------------------------------------------
+
+    @Test
+    fun `el umbral de movimiento crece con el error que declara la lectura y tiene tope`() {
+        assertEquals(3.0, Geo.moveThreshold(null), 0.0001)
+        assertEquals(3.0, Geo.moveThreshold(1f), 0.0001)
+        assertEquals(12.5, Geo.moveThreshold(5f), 0.0001)
+        assertEquals(25.0, Geo.moveThreshold(10f), 0.0001)
+        assertEquals(30.0, Geo.moveThreshold(80f), 0.0001)
+    }
+
+    @Test
+    fun `hasta el umbral no es movimiento y mas alla si`() {
+        assertFalse(Geo.hasMoved(12.5, 5f, null))
+        assertTrue(Geo.hasMoved(12.6, 5f, null))
+        assertFalse(Geo.hasMoved(0.0, null, null))
+        assertTrue(Geo.hasMoved(3.5, null, null))
+    }
+
+    @Test
+    fun `si la velocidad dice que esta detenido un tramo corto no es movimiento`() {
+        // El Doppler marca casi 0: la posición «saltó» 20 m pero el vehículo no se movió.
+        assertFalse(Geo.hasMoved(20.0, 3f, 0.1f))
+        // A 0,5 m/s o más sí se mueve.
+        assertTrue(Geo.hasMoved(20.0, 3f, 0.5f))
+        // Un salto de 50 m o más no es ruido aunque la velocidad diga lo contrario.
+        assertTrue(Geo.hasMoved(60.0, 3f, 0.1f))
+        // Sin dato de velocidad manda solo el umbral.
+        assertTrue(Geo.hasMoved(20.0, 3f, null))
+    }
 }

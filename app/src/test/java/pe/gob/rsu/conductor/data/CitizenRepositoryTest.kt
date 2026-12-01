@@ -12,6 +12,7 @@ import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import pe.gob.rsu.conductor.data.api.ApiClient
+import pe.gob.rsu.conductor.data.model.CommentLocation
 import pe.gob.rsu.conductor.data.model.RegisterRequest
 import pe.gob.rsu.conductor.data.model.Role
 import pe.gob.rsu.conductor.data.repo.ApiException
@@ -156,7 +157,8 @@ class CitizenRepositoryTest {
 
         assertEquals("Zona Sur", citizen.zone?.name)
         val request = server.takeRequest()
-        assertEquals("PATCH", request.method)
+        // POST y no PATCH: el servidor en línea (IIS) solo deja pasar GET, HEAD y POST a PHP.
+        assertEquals("POST", request.method)
         assertEquals("/api/v1/citizen/me", request.path)
         assertEquals("""{"zone_id":3}""", request.body.readUtf8())
     }
@@ -293,6 +295,278 @@ class CitizenRepositoryTest {
             fail("Debía avisar el error")
         } catch (e: ApiException) {
             assertEquals("Solo puede calificar el servicio cuando el recorrido ya terminó.", e.message)
+        }
+    }
+
+    // ---- Notificaciones push: el teléfono y el aviso «se acerca el camión» ----------------------------------------------------
+
+    @Test
+    fun `registrar el telefono envia el identificador y trae el tema de la zona`() = runTest {
+        session.token = "9|k"
+        reply("""{"data":{"topic":"zona-4","enabled":true}}""")
+
+        val registration = repository.registerDevice("fcm-token-0123456789abcdef")
+
+        assertEquals("zona-4", registration.topic)
+        assertTrue(registration.enabled)
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/citizen/devices", request.path)
+        assertEquals("""{"token":"fcm-token-0123456789abcdef"}""", request.body.readUtf8())
+    }
+
+    @Test
+    fun `sin zona o sin firebase en el servidor el registro lo dice`() = runTest {
+        session.token = "9|k"
+        reply("""{"data":{"topic":null,"enabled":false}}""")
+
+        val registration = repository.registerDevice("fcm-token-0123456789abcdef")
+
+        assertNull(registration.topic)
+        assertFalse(registration.enabled)
+    }
+
+    @Test
+    fun `al cerrar sesion se le dice al servidor que olvide el telefono con un POST`() = runTest {
+        session.token = "9|k"
+        reply("", 204)
+
+        repository.unregisterDevice("fcm-token-0123456789abcdef")
+
+        val request = server.takeRequest()
+        // IIS solo deja pasar GET, HEAD y POST a PHP.
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/citizen/devices/unregister", request.path)
+        assertEquals("""{"token":"fcm-token-0123456789abcdef"}""", request.body.readUtf8())
+    }
+
+    @Test
+    fun `el aviso activo trae la distancia y si ya se le aviso`() = runTest {
+        session.token = "9|k"
+        reply("""{"data":{"active":true,"radius_m":300,"valid_on":"2026-11-30","notified":false,"options":[200,300,500,1000],"enabled":true}}""")
+
+        val alert = repository.truckAlert()
+
+        assertTrue(alert.active)
+        assertEquals(300, alert.radiusM)
+        assertFalse(alert.notified)
+        assertEquals(listOf(200, 300, 500, 1000), alert.options)
+        assertTrue(alert.enabled)
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/api/v1/citizen/truck-alert", request.path)
+    }
+
+    @Test
+    fun `activar el aviso envia la casa aproximada y la distancia en metros`() = runTest {
+        session.token = "9|k"
+        reply("""{"data":{"active":true,"radius_m":500,"valid_on":"2026-11-30","notified":false,"options":[200,300,500,1000],"enabled":true}}""", 201)
+
+        val alert = repository.setTruckAlert(-6.759, -79.842, 500)
+
+        assertTrue(alert.active)
+        assertEquals(500, alert.radiusM)
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/citizen/truck-alert", request.path)
+        assertEquals("""{"latitude":-6.759,"longitude":-79.842,"radius_m":500}""", request.body.readUtf8())
+    }
+
+    @Test
+    fun `quitar el aviso es un POST y deja el aviso inactivo`() = runTest {
+        session.token = "9|k"
+        reply("""{"data":{"active":false,"radius_m":null,"valid_on":null,"notified":false,"options":[200,300,500,1000],"enabled":true}}""")
+
+        val alert = repository.cancelTruckAlert()
+
+        assertFalse(alert.active)
+        assertNull(alert.radiusM)
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/citizen/truck-alert/cancel", request.path)
+    }
+
+    @Test
+    fun `si el servidor rechaza el aviso se muestra su mensaje`() = runTest {
+        session.token = "9|k"
+        reply("""{"message":"Active las notificaciones de la app para recibir el aviso."}""", 422)
+
+        try {
+            repository.setTruckAlert(-6.759, -79.842, 300)
+            fail("Debía avisar el error")
+        } catch (e: ApiException) {
+            assertEquals("Active las notificaciones de la app para recibir el aviso.", e.message)
+        }
+    }
+
+    // ---- Comentarios ----------------------------------------------------------------------------------------------------------
+
+    private val commentJson = """{"id":12,"body":"El camión no pasó por mi calle.","status":"pending","status_label":"Pendiente","created_at":"2026-11-30T07:15:00-05:00","images_count":2}"""
+
+    @Test
+    fun `los comentarios traen su estado y lo que le queda de la hora`() = runTest {
+        session.token = "9|k"
+        reply("""{"data":[$commentJson],"quota":{"limit":5,"used":2,"remaining":3,"resets_at":null,"retry_after":null}}""")
+
+        val list = repository.comments()
+
+        assertEquals(1, list.data.size)
+        assertEquals("Pendiente", list.data[0].statusLabel)
+        assertEquals(2, list.data[0].imagesCount)
+        assertFalse(list.data[0].isAttended)
+        assertEquals(3, list.quota.remaining)
+        assertEquals("GET", server.takeRequest().method)
+    }
+
+    @Test
+    fun `enviar un comentario manda el texto el identificador y las fotos como formulario`() = runTest {
+        session.token = "9|k"
+        reply("""{"data":$commentJson,"quota":{"limit":5,"used":1,"remaining":4}}""", 201)
+
+        val sent = repository.sendComment("  El camión no pasó por mi calle.  ", listOf(byteArrayOf(1, 2, 3), byteArrayOf(4, 5)), "b2a7d0a4-0000-4000-8000-000000000001")
+
+        assertEquals(12L, sent.data.id)
+        assertEquals(4, sent.quota.remaining)
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/citizen/comments", request.path)
+        assertTrue(request.getHeader("Content-Type")!!.startsWith("multipart/form-data"))
+        val body = request.body.readUtf8()
+        assertTrue(body, body.contains("""name="body""""))
+        assertTrue("el texto va sin espacios sobrantes", body.contains("\r\nEl camión no pasó por mi calle.\r\n"))
+        assertTrue(body, body.contains("""name="client_uuid""""))
+        assertTrue(body, body.contains("b2a7d0a4-0000-4000-8000-000000000001"))
+        assertEquals("dos fotos", 2, Regex("""name="images\[\]"""").findAll(body).count())
+        assertTrue(body, body.contains("Content-Type: image/jpeg"))
+    }
+
+    @Test
+    fun `un comentario trae sus fotos por numero y la ubicacion que adjunto`() = runTest {
+        session.token = "9|k"
+        reply(
+            """{"data":[{"id":12,"body":"Hay basura.","status":"pending","status_label":"Pendiente","created_at":"2026-12-01T07:15:00-05:00",
+                "images_count":2,"images":[{"id":31},{"id":32}],"location":{"latitude":-6.771412,"longitude":-79.840988,"accuracy":13}},
+                {"id":11,"body":"Sin nada.","status":"attended","status_label":"Atendido","created_at":"2026-12-01T06:15:00-05:00",
+                "images_count":0,"images":[],"location":null}],"quota":{"limit":5,"used":2,"remaining":3}}""",
+        )
+
+        val list = repository.comments().data
+
+        assertEquals(listOf(31L, 32L), list[0].images.map { it.id })
+        assertEquals(-6.771412, list[0].location!!.latitude, 0.0)
+        assertEquals(13, list[0].location!!.accuracy)
+        assertTrue(list[1].images.isEmpty())
+        assertNull(list[1].location)
+    }
+
+    @Test
+    fun `un servidor anterior sin fotos ni ubicacion en la respuesta sigue funcionando`() = runTest {
+        session.token = "9|k"
+        reply("""{"data":[$commentJson],"quota":{"limit":5,"used":1,"remaining":4}}""")
+
+        val comment = repository.comments().data[0]
+
+        assertEquals(2, comment.imagesCount)
+        assertTrue(comment.images.isEmpty())
+        assertNull(comment.location)
+    }
+
+    @Test
+    fun `al adjuntar la ubicacion se manda la latitud la longitud y la precision`() = runTest {
+        session.token = "9|k"
+        reply("""{"data":$commentJson,"quota":{"limit":5,"used":1,"remaining":4}}""", 201)
+
+        repository.sendComment("Hay basura en la esquina.", emptyList(), "b2a7d0a4-0000-4000-8000-000000000005", CommentLocation(-6.7714123, -79.8409876, 13))
+
+        val body = server.takeRequest().body.readUtf8()
+        assertTrue(body, body.contains("""name="latitude""""))
+        assertTrue("siete decimales y con punto", body.contains("\r\n-6.7714123\r\n"))
+        assertTrue(body, body.contains("\r\n-79.8409876\r\n"))
+        assertTrue(body, body.contains("""name="accuracy""""))
+        assertTrue(body, body.contains("\r\n13\r\n"))
+    }
+
+    @Test
+    fun `sin precision solo se mandan la latitud y la longitud y sin ubicacion nada`() = runTest {
+        session.token = "9|k"
+        reply("""{"data":$commentJson,"quota":{"limit":5,"used":1,"remaining":4}}""", 201)
+        reply("""{"data":$commentJson,"quota":{"limit":5,"used":2,"remaining":3}}""", 201)
+
+        repository.sendComment("Con la ubicación sin precisión.", emptyList(), "b2a7d0a4-0000-4000-8000-000000000006", CommentLocation(-6.77, -79.84))
+        repository.sendComment("Sin ubicación para nada.", emptyList(), "b2a7d0a4-0000-4000-8000-000000000007")
+
+        val withPlace = server.takeRequest().body.readUtf8()
+        assertTrue(withPlace.contains("""name="latitude""""))
+        assertFalse(withPlace.contains("""name="accuracy""""))
+        val without = server.takeRequest().body.readUtf8()
+        assertFalse(without.contains("latitude"))
+        assertFalse(without.contains("longitude"))
+        assertFalse(without.contains("accuracy"))
+    }
+
+    @Test
+    fun `la foto de un comentario se pide por su numero y llega como bytes`() = runTest {
+        session.token = "9|k"
+        val photo = byteArrayOf(-1, -40, -1, -32, 1, 2, 3, 4)
+        server.enqueue(MockResponse().setResponseCode(200).setHeader("Content-Type", "image/jpeg").setBody(okio.Buffer().write(photo)))
+
+        val bytes = repository.commentImage(12, 31)
+
+        assertEquals(photo.toList(), bytes.toList())
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/api/v1/citizen/comments/12/images/31", request.path)
+        assertEquals("Bearer 9|k", request.getHeader("Authorization"))
+    }
+
+    @Test
+    fun `si la foto no existe se avisa y no se cae`() = runTest {
+        session.token = "9|k"
+        reply("""{"message":"No se encontró lo que busca."}""", 404)
+
+        try {
+            repository.commentImage(12, 999)
+            fail("Debía avisar que no existe")
+        } catch (e: ApiException) {
+            assertEquals(404, e.code)
+        }
+    }
+
+    @Test
+    fun `sin fotos el comentario se envia solo con el texto`() = runTest {
+        session.token = "9|k"
+        reply("""{"data":$commentJson,"quota":{"limit":5,"used":1,"remaining":4}}""", 201)
+
+        repository.sendComment("Hola vecinos, hay basura.", emptyList(), "b2a7d0a4-0000-4000-8000-000000000002")
+
+        assertFalse(server.takeRequest().body.readUtf8().contains("images[]"))
+    }
+
+    @Test
+    fun `al llegar al limite de la hora se muestra cuanto falta para enviar otro`() = runTest {
+        session.token = "9|k"
+        reply("""{"message":"Ya envió 5 comentarios en la última hora. Podrá enviar otro en 12 minutos.","quota":{"limit":5,"used":5,"remaining":0,"retry_after":720}}""", 429)
+
+        try {
+            repository.sendComment("Otro comentario más.", emptyList(), "b2a7d0a4-0000-4000-8000-000000000003")
+            fail("Debía avisar el límite")
+        } catch (e: ApiException) {
+            assertEquals(429, e.code)
+            assertEquals("Ya envió 5 comentarios en la última hora. Podrá enviar otro en 12 minutos.", e.message)
+        }
+    }
+
+    @Test
+    fun `un comentario muy corto se rechaza con el mensaje del sistema`() = runTest {
+        session.token = "9|k"
+        reply("""{"message":"El comentario debe tener al menos 5 caracteres.","errors":{"body":["El comentario debe tener al menos 5 caracteres."]}}""", 422)
+
+        try {
+            repository.sendComment("Hola", emptyList(), "b2a7d0a4-0000-4000-8000-000000000004")
+            fail("Debía rechazarlo")
+        } catch (e: ApiException) {
+            assertEquals(422, e.code)
+            assertEquals("El comentario debe tener al menos 5 caracteres.", e.message)
         }
     }
 

@@ -30,6 +30,23 @@ object Photos {
         return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file) to file
     }
 
+    /**
+     * Una foto elegida de la galería (una dirección content://): se copia a un archivo temporal y se reduce igual que la de la cámara.
+     * Null si no se puede leer o no es una imagen.
+     */
+    fun compress(context: Context, uri: Uri, maxSide: Int = MAX_SIDE_PX, quality: Int = JPEG_QUALITY): ByteArray? {
+        val dir = File(context.cacheDir, FOLDER).apply { mkdirs() }
+        val file = File.createTempFile("comentario_", ".jpg", dir)
+        return try {
+            val copied = context.contentResolver.openInputStream(uri)?.use { input -> file.outputStream().use { input.copyTo(it) } }
+            if (copied == null) null else compress(file, maxSide, quality)
+        } catch (e: Exception) {
+            null
+        } finally {
+            file.delete()
+        }
+    }
+
     /** Borra las fotos temporales (ya se enviaron o se descartaron). */
     fun cleanup(context: Context) {
         File(context.cacheDir, FOLDER).listFiles()?.forEach { it.delete() }

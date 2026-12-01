@@ -370,7 +370,8 @@ const val STATE_FINISHED = "finished"
 
 /**
  * Una programación de la zona del vecino. En el listado trae solo la fecha, el turno y cómo va el recorrido; el detalle suma el
- * vehículo, el personal y el perímetro de la zona. Muestra el turno como un rango, nunca una hora de paso.
+ * vehículo y el perímetro de la zona. Muestra el turno como un rango, nunca una hora de paso. El vecino no ve quién es el conductor
+ * ni los ayudantes: esos nombres son datos del personal y el sistema no se los envía.
  */
 @Serializable
 data class CitizenProgramming(
@@ -382,8 +383,6 @@ data class CitizenProgramming(
     val schedule: Shift,
     val tour: TourRef? = null,
     val vehicle: Vehicle? = null,
-    val driver: PersonName? = null,
-    val assistants: List<PersonName> = emptyList(),
 ) {
     val localDate: LocalDate get() = LocalDate.parse(date)
     val isRescheduled: Boolean get() = status == "reprogramado"
@@ -400,6 +399,87 @@ data class MyRating(val stars: Int, val comment: String? = null, @SerialName("ra
 /** Cómo calificaron los vecinos un recorrido: el promedio (null si nadie lo calificó), cuántas calificaciones tiene y la propia. */
 @Serializable
 data class RatingSummary(val average: Double? = null, val count: Int = 0, val mine: MyRating? = null)
+
+/** Una foto de un comentario propio: solo su número; el archivo se pide aparte (está en un disco privado del servidor). */
+@Serializable
+data class CommentImage(val id: Long)
+
+/**
+ * Dónde estaba el vecino al escribir el comentario, si decidió adjuntarlo: [latitude] y [longitude] en grados y [accuracy], el margen de
+ * error del GPS en metros (null si el teléfono no lo dijo).
+ */
+@Serializable
+data class CommentLocation(val latitude: Double, val longitude: Double, val accuracy: Int? = null)
+
+/** Un comentario del vecino con su seguimiento: pending (pendiente), reviewing (en revisión) o attended (atendido). */
+@Serializable
+data class CitizenComment(
+    val id: Long,
+    val body: String,
+    val status: String,
+    @SerialName("status_label") val statusLabel: String,
+    @SerialName("created_at") val createdAt: String,
+    @SerialName("images_count") val imagesCount: Int = 0,
+    /** Las fotos que adjuntó (un servidor anterior no las lista: solo trae [imagesCount]). */
+    val images: List<CommentImage> = emptyList(),
+    /** La ubicación que adjuntó, o null si no quiso. */
+    val location: CommentLocation? = null,
+) {
+    val isAttended: Boolean get() = status == "attended"
+    val isReviewing: Boolean get() = status == "reviewing"
+}
+
+/**
+ * Cuántos comentarios puede enviar el vecino todavía: el límite por hora, cuántos lleva y, si ya llegó al tope, cuándo podrá enviar
+ * otro ([resetsAt]) y en cuántos segundos ([retryAfter]).
+ */
+@Serializable
+data class CommentQuota(
+    val limit: Int = 5,
+    val used: Int = 0,
+    val remaining: Int = 5,
+    @SerialName("resets_at") val resetsAt: String? = null,
+    @SerialName("retry_after") val retryAfter: Long? = null,
+)
+
+/** Los comentarios del vecino (del más reciente al más antiguo) y su cuota de la hora. */
+@Serializable
+data class CommentList(val data: List<CitizenComment> = emptyList(), val quota: CommentQuota = CommentQuota())
+
+/** El comentario recién enviado y la cuota que le queda. */
+@Serializable
+data class CommentSent(val data: CitizenComment, val quota: CommentQuota = CommentQuota())
+
+/** El teléfono quedó registrado en el servidor: [topic] es el tema de Firebase de su zona (null si aún no tiene zona) y [enabled] dice si el servidor puede enviar notificaciones. */
+@Serializable
+data class DeviceRegistration(val topic: String? = null, val enabled: Boolean = false)
+
+@Serializable
+data class DeviceRegistrationResponse(val data: DeviceRegistration)
+
+@Serializable
+data class DeviceRequest(val token: String)
+
+/** Lo que se envía para activar el aviso «se acerca el camión»: la casa (ya redondeada por la app; el servidor la vuelve a redondear) y la distancia en metros. */
+@Serializable
+data class TruckAlertRequest(val latitude: Double, val longitude: Double, @SerialName("radius_m") val radiusM: Int)
+
+/**
+ * El aviso «avísame cuando el camión se acerque» tal como lo tiene el servidor. [active] solo es verdadero si se activó hoy; [notified] si
+ * ya se le avisó; [options] son las distancias que acepta el servidor y [enabled] si puede enviar notificaciones.
+ */
+@Serializable
+data class TruckAlertState(
+    val active: Boolean = false,
+    @SerialName("radius_m") val radiusM: Int? = null,
+    @SerialName("valid_on") val validOn: String? = null,
+    val notified: Boolean = false,
+    val options: List<Int> = emptyList(),
+    val enabled: Boolean = false,
+)
+
+@Serializable
+data class TruckAlertResponse(val data: TruckAlertState)
 
 /** Un punto de la ruta; el [id] sirve para pedir solo los nuevos la próxima vez. */
 @Serializable
@@ -421,7 +501,8 @@ data class FollowPosition(
 
 /**
  * Un recorrido para seguirlo, en vivo o ya terminado. Lo usan el vecino (el de su zona) y el ayudante (el de su cuadrilla; este no
- * trae calificaciones). Con `after` solo trae los puntos nuevos: la app los suma a los que ya tiene.
+ * trae calificaciones). Con `after` solo trae los puntos nuevos: la app los suma a los que ya tiene. [driver] y [assistants] solo
+ * vienen para el ayudante (personal): al vecino el sistema no le envía los nombres de la cuadrilla.
  */
 @Serializable
 data class TourFollow(

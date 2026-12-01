@@ -1,5 +1,6 @@
 package pe.gob.rsu.conductor.location
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -77,7 +79,8 @@ class TrackingService : Service() {
                     }
                     .collect { point ->
                         container.tracking.onPoint(point)
-                        if (container.tracking.shouldFlush()) container.tracking.flush()
+                        // Un lote, lo pendiente cada 10 s o, con el vehículo detenido, su «sigo aquí» cada 30 s.
+                        container.tracking.sendDue()
                     }
                 delay(RETRY_MS)
             }
@@ -135,6 +138,12 @@ class TrackingService : Service() {
         private const val EXTRA_TITLE = "title"
 
         fun start(context: Context, title: String) {
+            // Sin el permiso de ubicación Android no deja arrancar un servicio de ubicación en primer plano y cierra la app. Al retomar un
+            // recorrido ya activo puede faltar (se lo quitaron o se reinstaló la app): no se arranca y la pantalla del recorrido avisa.
+            if (!hasLocationPermission(context)) {
+                (context.applicationContext as RsuApp).container.tracking.reportSourceFailure()
+                return
+            }
             val intent = Intent(context, TrackingService::class.java).setAction(ACTION_START).putExtra(EXTRA_TITLE, title)
             ContextCompat.startForegroundService(context, intent)
         }
@@ -142,5 +151,10 @@ class TrackingService : Service() {
         fun stop(context: Context) {
             context.startService(Intent(context, TrackingService::class.java).setAction(ACTION_STOP))
         }
+
+        /** ¿La app puede leer la ubicación? Basta la aproximada o la precisa. */
+        private fun hasLocationPermission(context: Context): Boolean =
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
     }
 }

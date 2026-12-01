@@ -5,8 +5,13 @@ import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
+import okhttp3.ResponseBody
 import pe.gob.rsu.conductor.data.model.Citizen
+import pe.gob.rsu.conductor.data.model.DeviceRegistrationResponse
+import pe.gob.rsu.conductor.data.model.DeviceRequest
 import pe.gob.rsu.conductor.data.model.CitizenProgramming
+import pe.gob.rsu.conductor.data.model.CommentList
+import pe.gob.rsu.conductor.data.model.CommentSent
 import pe.gob.rsu.conductor.data.model.CitizenTourSummary
 import pe.gob.rsu.conductor.data.model.Envelope
 import pe.gob.rsu.conductor.data.model.FinishRequest
@@ -25,17 +30,19 @@ import pe.gob.rsu.conductor.data.model.StoredResponse
 import pe.gob.rsu.conductor.data.model.Tour
 import pe.gob.rsu.conductor.data.model.TourDetail
 import pe.gob.rsu.conductor.data.model.TourFollow
+import pe.gob.rsu.conductor.data.model.TruckAlertRequest
+import pe.gob.rsu.conductor.data.model.TruckAlertResponse
 import pe.gob.rsu.conductor.data.model.Zone
 import pe.gob.rsu.conductor.data.model.ZoneRequest
 import retrofit2.Retrofit
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.Multipart
-import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.Streaming
 import java.util.concurrent.TimeUnit
 
 /** Servicios del sistema web que usa la app (ver docs/API_CONTRATO.md). */
@@ -98,7 +105,8 @@ interface RsuApi {
     @GET("citizen/me")
     suspend fun citizenMe(): Envelope<Citizen>
 
-    @PATCH("citizen/me")
+    /** POST y no PATCH: el servidor en línea (IIS) solo deja pasar GET, HEAD y POST a PHP y respondía 405 a un PATCH. */
+    @POST("citizen/me")
     suspend fun changeZone(@Body body: ZoneRequest): Envelope<Citizen>
 
     @GET("citizen/programmings")
@@ -115,6 +123,40 @@ interface RsuApi {
 
     @POST("citizen/tours/{id}/rating")
     suspend fun rateTour(@Path("id") tourId: Long, @Body body: RatingRequest): Envelope<RatingSummary>
+
+    /** Sus comentarios (los últimos 50) y cuántos le quedan por enviar esta hora. */
+    @GET("citizen/comments")
+    suspend fun citizenComments(): CommentList
+
+    /** Comentario con hasta tres fotos: va como formulario con archivos (multipart), no como JSON. */
+    @Multipart
+    @POST("citizen/comments")
+    suspend fun sendComment(@Part parts: List<MultipartBody.Part>): CommentSent
+
+    /** Una foto de un comentario propio (JPEG o PNG): se lee entera para mostrarla, no se guarda en el teléfono. */
+    @Streaming
+    @GET("citizen/comments/{comment}/images/{image}")
+    suspend fun commentImage(@Path("comment") commentId: Long, @Path("image") imageId: Long): ResponseBody
+
+    // ---- Notificaciones push (Firebase) -------------------------------------------------------------------------------
+    // El servidor en línea (IIS) solo deja pasar GET, HEAD y POST a PHP: «quitar» también se hace con POST.
+
+    /** Registra el identificador de Firebase de este teléfono; responde el tema de su zona. */
+    @POST("citizen/devices")
+    suspend fun registerDevice(@Body body: DeviceRequest): DeviceRegistrationResponse
+
+    /** Al cerrar sesión: el servidor olvida ese teléfono (y la casa del aviso si no le queda ninguno). */
+    @POST("citizen/devices/unregister")
+    suspend fun unregisterDevice(@Body body: DeviceRequest)
+
+    @GET("citizen/truck-alert")
+    suspend fun truckAlert(): TruckAlertResponse
+
+    @POST("citizen/truck-alert")
+    suspend fun setTruckAlert(@Body body: TruckAlertRequest): TruckAlertResponse
+
+    @POST("citizen/truck-alert/cancel")
+    suspend fun cancelTruckAlert(): TruckAlertResponse
 }
 
 object ApiClient {

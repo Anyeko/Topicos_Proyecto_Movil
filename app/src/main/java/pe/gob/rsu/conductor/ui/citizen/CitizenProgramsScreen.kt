@@ -1,5 +1,9 @@
 package pe.gob.rsu.conductor.ui.citizen
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,7 +24,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.CircularProgressIndicator
@@ -33,6 +39,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +63,11 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import pe.gob.rsu.conductor.AppContainer
+import pe.gob.rsu.conductor.alerts.AlertState
+import pe.gob.rsu.conductor.alerts.Notifier
+import pe.gob.rsu.conductor.alerts.ReminderLead
+import pe.gob.rsu.conductor.alerts.ReminderPlanner
+import pe.gob.rsu.conductor.alerts.ReminderScheduler
 import pe.gob.rsu.conductor.data.model.Citizen
 import pe.gob.rsu.conductor.data.model.CitizenProgramming
 import pe.gob.rsu.conductor.data.repo.ApiException
@@ -62,6 +75,7 @@ import pe.gob.rsu.conductor.ui.appViewModel
 import pe.gob.rsu.conductor.ui.components.AppCard
 import pe.gob.rsu.conductor.ui.components.EmptyState
 import pe.gob.rsu.conductor.ui.components.GradientHeader
+import pe.gob.rsu.conductor.ui.components.LocalSnackbar
 import pe.gob.rsu.conductor.ui.components.StatusChip
 import pe.gob.rsu.conductor.ui.components.T
 import pe.gob.rsu.conductor.ui.components.Tone
@@ -69,6 +83,7 @@ import pe.gob.rsu.conductor.ui.theme.RsuColors
 import pe.gob.rsu.conductor.util.Fmt
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZonedDateTime
 
 data class CitizenProgramsState(
     val loading: Boolean = true,
@@ -88,8 +103,14 @@ class CitizenProgramsViewModel(private val container: AppContainer) : ViewModel(
     /** El vecino con la sesión abierta (su zona va en el título). */
     val citizen: StateFlow<Citizen?> = container.session.citizen.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    /** Lo que el vecino configuró para sus avisos (aquí, el recordatorio de sacar la basura). */
+    val alerts: StateFlow<AlertState> = container.alerts.state
+
     init {
         load(first = true)
+
+        // Cada vez que se abre la pantalla se renuevan los días de recolección guardados y se deja programado el próximo recordatorio.
+        viewModelScope.launch { ReminderScheduler.refresh(container) }
 
         // Si el vecino cambia de zona (en el perfil), las programaciones que se ven dejan de ser las de la zona anterior: se vuelven a pedir.
         viewModelScope.launch {
@@ -97,7 +118,16 @@ class CitizenProgramsViewModel(private val container: AppContainer) : ViewModel(
         }
     }
 
-    fun refresh() = load(first = false)
+    fun refresh() {
+        load(first = false)
+        viewModelScope.launch { ReminderScheduler.refresh(container) }
+    }
+
+    /** Elige cuándo recordar sacar la basura y programa el próximo recordatorio. */
+    fun setReminder(lead: ReminderLead) {
+        container.alerts.setReminder(lead)
+        viewModelScope.launch { ReminderScheduler.refresh(container) }
+    }
 
     fun selectMonth(month: YearMonth) {
         _state.update { it.copy(month = month) }
@@ -133,7 +163,11 @@ fun CitizenProgramsScreen(onOpen: (Long) -> Unit, onChangeZone: () -> Unit) {
     val vm = appViewModel { CitizenProgramsViewModel(it) }
     val s by vm.state.collectAsStateWithLifecycle()
     val citizen by vm.citizen.collectAsStateWithLifecycle()
+    val alerts by vm.alerts.collectAsStateWithLifecycle()
     val zone = citizen?.zone
+    var calendar by rememberSaveable { mutableStateOf(false) }
+
+    AskNotificationsOnce()
 
     PullToRefreshBox(isRefreshing = s.refreshing, onRefresh = vm::refresh, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -160,14 +194,102 @@ fun CitizenProgramsScreen(onOpen: (Long) -> Unit, onChangeZone: () -> Unit) {
                     s.error != null -> EmptyState(Icons.Rounded.CalendarMonth, "No se pudieron cargar las programaciones", s.error!!)
                     s.items.isEmpty() -> EmptyState(Icons.Rounded.CalendarMonth, "Sin programaciones", "Su zona no tiene recorridos programados en ${Fmt.monthYear(s.month)}.")
                     else -> {
-                        Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             T("${s.items.size} ${if (s.items.size == 1) "día" else "días"} con recorrido", 12, FontWeight.Bold, RsuColors.Muted)
-                            T("El turno es el horario en que puede pasar", 12, FontWeight.Medium, RsuColors.Soft)
+                            ViewToggle(calendar, onChange = { calendar = it })
                         }
-                        s.items.forEach { ProgramCard(it, onClick = { onOpen(it.id) }) }
+                        T("El turno es el horario en que puede pasar el camión; no se promete una hora exacta.", 12, FontWeight.Medium, RsuColors.Soft, lineHeight = 16)
+                        if (calendar) ZoneCalendar(s.month, s.items, onOpen) else s.items.forEach { ProgramCard(it, onClick = { onOpen(it.id) }) }
                     }
                 }
+                ReminderCard(alerts, onChange = vm::setReminder)
                 Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+}
+
+/** Lista o calendario: dos botones juntos, el elegido resaltado. */
+@Composable
+private fun ViewToggle(calendar: Boolean, onChange: (Boolean) -> Unit) {
+    val shape = RoundedCornerShape(50)
+    Row(Modifier.clip(shape).background(RsuColors.Gray)) {
+        listOf(false to ("Lista" to Icons.Rounded.FormatListBulleted), true to ("Calendario" to Icons.Rounded.CalendarMonth)).forEach { (isCalendar, content) ->
+            val selected = calendar == isCalendar
+            Row(
+                Modifier.clip(shape).background(if (selected) RsuColors.Brand else Color.Transparent).clickable { onChange(isCalendar) }
+                    .padding(horizontal = 11.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(content.second, null, tint = if (selected) Color.White else RsuColors.Muted, modifier = Modifier.size(15.dp))
+                T(content.first, 12, FontWeight.ExtraBold, if (selected) Color.White else RsuColors.Muted)
+            }
+        }
+    }
+}
+
+/**
+ * «Recordatorio para sacar la basura»: una notificación la noche anterior o dos horas antes del turno, según lo que el vecino elija. Se
+ * programa en el teléfono con los días de recolección de su zona; no necesita que la app esté abierta.
+ */
+@Composable
+private fun ReminderCard(alerts: AlertState, onChange: (ReminderLead) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val snackbar = LocalSnackbar.current
+    val scope = rememberCoroutineScope()
+    var wanted by remember { mutableStateOf<ReminderLead?>(null) }
+
+    // Desde Android 13 las notificaciones necesitan permiso: se pide al activar el recordatorio.
+    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        wanted?.let { onChange(it) }
+        wanted = null
+        if (!granted) scope.launch { snackbar.showSnackbar("Active las notificaciones de la app para recibir el recordatorio.") }
+    }
+
+    fun choose(lead: ReminderLead) {
+        if (lead != ReminderLead.OFF && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !Notifier.canNotify(context)) {
+            wanted = lead
+            askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            onChange(lead)
+        }
+    }
+
+    val next = ReminderPlanner.next(alerts.upcoming, alerts.reminder, ZonedDateTime.now(ReminderPlanner.ZONE))?.second
+
+    AppCard(Modifier.fillMaxWidth(), radius = 22.dp) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(RsuColors.Brand50), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.NotificationsActive, null, tint = RsuColors.Brand, modifier = Modifier.size(20.dp))
+                }
+                Column {
+                    T("Recordatorio para sacar la basura", 15, FontWeight.ExtraBold, lineHeight = 19)
+                    T("Le avisamos con una notificación antes de que pase el camión.", 12, FontWeight.Medium, RsuColors.Muted, lineHeight = 16)
+                }
+            }
+            ReminderLead.entries.forEach { lead ->
+                val selected = alerts.reminder == lead
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (selected) RsuColors.Brand50 else RsuColors.Bg)
+                        .border(1.dp, if (selected) RsuColors.Brand else Color.Transparent, RoundedCornerShape(14.dp))
+                        .clickable { choose(lead) }.padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier.size(18.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                            .border(2.dp, if (selected) RsuColors.Brand else RsuColors.Soft, androidx.compose.foundation.shape.CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) { if (selected) Box(Modifier.size(9.dp).clip(androidx.compose.foundation.shape.CircleShape).background(RsuColors.Brand)) }
+                    T(lead.label, 14, if (selected) FontWeight.ExtraBold else FontWeight.SemiBold)
+                }
+            }
+            if (alerts.reminder != ReminderLead.OFF) {
+                T(
+                    if (next != null) "Próximo aviso: ${Fmt.weekday(next.toLocalDate())} ${Fmt.dateNumeric(next.toLocalDate())}, %02d:%02d".format(next.hour, next.minute)
+                    else "Todavía no hay días de recolección próximos para avisarle.",
+                    12, FontWeight.SemiBold, RsuColors.Brand700,
+                )
             }
         }
     }
@@ -209,7 +331,7 @@ internal fun DateBadge(date: LocalDate, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ProgramCard(p: CitizenProgramming, onClick: () -> Unit) {
+internal fun ProgramCard(p: CitizenProgramming, onClick: () -> Unit) {
     val (label, tone) = statusOf(p)
     AppCard(Modifier.fillMaxWidth().clickable(onClick = onClick), radius = 20.dp) {
         Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {

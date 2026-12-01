@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
@@ -30,6 +31,7 @@ import pe.gob.rsu.conductor.RsuApp
 import pe.gob.rsu.conductor.data.model.Account
 import pe.gob.rsu.conductor.data.model.Role
 import pe.gob.rsu.conductor.location.TrackingService
+import pe.gob.rsu.conductor.ui.citizen.CitizenCommentsScreen
 import pe.gob.rsu.conductor.ui.citizen.CitizenHistoryScreen
 import pe.gob.rsu.conductor.ui.citizen.CitizenProgramDetailScreen
 import pe.gob.rsu.conductor.ui.citizen.CitizenProgramsScreen
@@ -46,7 +48,6 @@ import pe.gob.rsu.conductor.ui.follow.FollowKind
 import pe.gob.rsu.conductor.ui.follow.FollowScreen
 import pe.gob.rsu.conductor.ui.history.HistoryScreen
 import pe.gob.rsu.conductor.ui.history.TourDetailScreen
-import pe.gob.rsu.conductor.ui.history.TourMapScreen
 import pe.gob.rsu.conductor.ui.home.HomeScreen
 import pe.gob.rsu.conductor.ui.login.LoginScreen
 import pe.gob.rsu.conductor.ui.profile.ProfileScreen
@@ -66,7 +67,6 @@ object Routes {
     const val TOUR = "tour"
     const val FINISH = "finish"
     const val DETAIL = "tour/{id}"
-    const val MAP = "tour/{id}/map"
     const val STAFF_FOLLOW = "staff/follow/{id}"
 
     // Ciudadano.
@@ -74,13 +74,13 @@ object Routes {
     const val ZONE_PICKER = "zone/{mode}?zoneId={zoneId}"
     const val C_HOME = "citizen/programs"
     const val C_HISTORY = "citizen/history"
+    const val C_COMMENTS = "citizen/comments"
     const val C_PROFILE = "citizen/profile"
     const val C_PROGRAM = "citizen/program/{id}"
     const val C_FOLLOW = "citizen/follow/{id}"
     const val C_RATE = "citizen/rate/{id}"
 
     fun detail(id: Long) = "tour/$id"
-    fun map(id: Long) = "tour/$id/map"
     fun staffFollow(id: Long) = "staff/follow/$id"
     fun zonePicker(mode: PickerMode, zoneId: Long? = null) = "zone/${mode.name.lowercase()}?zoneId=${zoneId ?: -1}"
     fun cProgram(id: Long) = "citizen/program/$id"
@@ -105,6 +105,7 @@ private val STAFF_TABS = listOf(
 private val CITIZEN_TABS = listOf(
     NavTab(Routes.C_HOME, "Mi zona", Icons.Rounded.CalendarMonth),
     NavTab(Routes.C_HISTORY, "Historial", Icons.Rounded.History),
+    NavTab(Routes.C_COMMENTS, "Comentarios", Icons.Rounded.ChatBubbleOutline),
     NavTab(Routes.C_PROFILE, "Perfil", Icons.Rounded.Person),
 )
 
@@ -198,10 +199,7 @@ fun AppRoot() {
                 }
                 composable(Routes.DETAIL, arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
                     val id = e.arguments?.getLong("id") ?: 0L
-                    TourDetailScreen(id, onBack = { nav.popBackStack() }, onOpenMap = { nav.navigate(Routes.map(id)) })
-                }
-                composable(Routes.MAP, arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
-                    TourMapScreen(e.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() })
+                    TourDetailScreen(id, onBack = { nav.popBackStack() })
                 }
                 // El ayudante sigue en vivo el recorrido de su cuadrilla (solo mira).
                 composable(Routes.STAFF_FOLLOW, arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
@@ -249,6 +247,7 @@ fun AppRoot() {
                     )
                 }
                 composable(Routes.C_HISTORY) { CitizenHistoryScreen(onOpen = { nav.navigate(Routes.cFollow(it)) }) }
+                composable(Routes.C_COMMENTS) { CitizenCommentsScreen() }
                 composable(Routes.C_PROFILE) {
                     ProfileScreen(
                         onLoggedOut = { nav.navigate(Routes.LOGIN) { popUpTo(0) } },

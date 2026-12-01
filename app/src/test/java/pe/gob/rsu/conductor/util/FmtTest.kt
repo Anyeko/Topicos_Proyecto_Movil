@@ -1,7 +1,9 @@
 package pe.gob.rsu.conductor.util
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
+import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -13,6 +15,25 @@ class FmtTest {
         assertEquals("00:00:07", Fmt.clock(7))
         assertEquals("00:12:34", Fmt.clock(12 * 60 + 34))
         assertEquals("02:03:04", Fmt.clock(2 * 3600 + 3 * 60 + 4))
+    }
+
+    @Test
+    fun `los segundos desde una fecha con el desfase horario que manda el sistema`() {
+        // Lima es UTC-5: 04:30:12-05:00 es lo mismo que 09:30:12Z.
+        val now = Instant.parse("2026-12-01T09:32:12Z").toEpochMilli()
+
+        assertEquals(120L, Fmt.secondsSince("2026-12-01T04:30:12-05:00", now))
+        assertEquals(120L, Fmt.secondsSince("2026-12-01T09:30:12Z", now))
+        assertEquals(0L, Fmt.secondsSince("2026-12-01T04:32:12-05:00", now))
+    }
+
+    @Test
+    fun `una fecha vacia o mal escrita no lanza error ni cierra la pantalla`() {
+        assertNull(Fmt.secondsSince(null))
+        assertNull(Fmt.secondsSince(""))
+        assertNull(Fmt.secondsSince("   "))
+        assertNull(Fmt.secondsSince("ayer por la tarde"))
+        assertNull(Fmt.secondsSince("2026-12-01"))
     }
 
     @Test

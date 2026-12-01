@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -88,7 +89,7 @@ fun LoginScreen(onLoggedIn: (Account) -> Unit, onRegister: () -> Unit) {
                         Image(painterResource(R.drawable.logo_municipalidad), "Municipalidad Distrital de José Leonardo Ortiz", Modifier.width(232.dp), contentScale = ContentScale.FillWidth)
                     }
                     Spacer(Modifier.height(18.dp))
-                    StatusChip("SISTEMA RSU", Tone.OnDark, Icons.Rounded.LocalShipping)
+                    StatusChip(stringResource(R.string.app_name).uppercase(), Tone.OnDark, Icons.Rounded.LocalShipping)
                     Spacer(Modifier.height(12.dp))
                     T("Recolección de residuos", 25, FontWeight.ExtraBold, Color.White, lineHeight = 30)
                     T("Sistema de Gestión de Residuos Sólidos", 13, FontWeight.SemiBold, Color.White.copy(alpha = 0.78f))

@@ -12,19 +12,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PinDrop
@@ -38,7 +33,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -52,16 +46,19 @@ import pe.gob.rsu.conductor.ui.appViewModel
 import pe.gob.rsu.conductor.ui.tour.icon
 import pe.gob.rsu.conductor.ui.components.Avatar
 import pe.gob.rsu.conductor.ui.components.crewColor
-import pe.gob.rsu.conductor.ui.components.BigButton
 import pe.gob.rsu.conductor.ui.components.Dot
 import pe.gob.rsu.conductor.ui.components.EmptyState
 import pe.gob.rsu.conductor.ui.components.InfoTile
 import pe.gob.rsu.conductor.ui.components.LatLng
 import pe.gob.rsu.conductor.ui.components.LocalSnackbar
+import pe.gob.rsu.conductor.ui.components.MapRoundButton
+import pe.gob.rsu.conductor.ui.components.MapSheetToggle
+import pe.gob.rsu.conductor.ui.components.MapWithSheet
 import pe.gob.rsu.conductor.ui.components.RouteMap
 import pe.gob.rsu.conductor.ui.components.StatusChip
 import pe.gob.rsu.conductor.ui.components.T
 import pe.gob.rsu.conductor.ui.components.Tone
+import pe.gob.rsu.conductor.ui.components.rememberMapSheetState
 import pe.gob.rsu.conductor.ui.theme.RsuColors
 import pe.gob.rsu.conductor.util.Fmt
 import kotlinx.coroutines.launch
@@ -72,15 +69,19 @@ private fun TourDetail.trail(): List<LatLng> = points.map { it.latitude to it.lo
 /** Dónde ocurrió cada incidencia que tiene ubicación. */
 private fun TourDetail.incidentSpots(): List<LatLng> = incidents.mapNotNull { i -> if (i.latitude != null && i.longitude != null) i.latitude to i.longitude else null }
 
-/** Detalle de un recorrido ya realizado: la trayectoria en el mapa, los horarios y la observación. */
+/**
+ * Detalle de un recorrido ya realizado: la trayectoria en el mapa, los horarios y la observación. Los datos van en un panel que se
+ * minimiza (con el asa o el botón de arriba) para ver el mapa completo, sin abrir otra pantalla.
+ */
 @Composable
-fun TourDetailScreen(tourId: Long, onBack: () -> Unit, onOpenMap: () -> Unit) {
+fun TourDetailScreen(tourId: Long, onBack: () -> Unit) {
     val vm = appViewModel(key = "tour_$tourId") { TourDetailViewModel(it, tourId) }
     val s by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
     val detail = s.detail
+    val sheet = rememberMapSheetState()
 
     Box(Modifier.fillMaxSize().background(RsuColors.Bg)) {
         when {
@@ -88,46 +89,29 @@ fun TourDetailScreen(tourId: Long, onBack: () -> Unit, onOpenMap: () -> Unit) {
             detail == null -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
                 EmptyState(Icons.Rounded.Route, "No se pudo cargar el recorrido", s.error ?: "Intente de nuevo.", Modifier.align(Alignment.Center))
             }
-            else -> {
-                // La tarjeta de abajo sube sobre el mapa 34 dp: la ruta se encuadra y la atribución se coloca por encima de ella.
-                val cardOverlapPx = (34 * LocalContext.current.resources.displayMetrics.density).toInt()
-                RouteMap(
-                    Modifier.fillMaxWidth().height(330.dp), trail = detail.trail(), zone = detail.zone.outline, incidents = detail.incidentSpots(),
-                    showStart = true, showEnd = true, fitTrail = true, bottomPaddingPx = cardOverlapPx,
-                )
-                Column(
-                    Modifier.fillMaxSize().padding(top = 296.dp).shadow(14.dp, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                        .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(RsuColors.Surface)
-                        .verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 20.dp),
-                ) {
-                    Box(Modifier.padding(top = 10.dp).size(width = 44.dp, height = 5.dp).clip(RoundedCornerShape(3.dp)).background(RsuColors.Disabled).align(Alignment.CenterHorizontally))
-                    Spacer(Modifier.height(14.dp))
-                    DetailBody(detail, onOpenMap = onOpenMap, onGoogleMaps = {
-                        if (!openInGoogleMaps(context, detail)) scope.launch { snackbar.showSnackbar("No hay una aplicación de mapas disponible.") }
-                    })
-                    Spacer(Modifier.height(20.dp))
-                }
+            else -> MapWithSheet(
+                state = sheet,
+                title = "${detail.zone.name} · ${Fmt.dateNumeric(detail.localDate)}",
+                map = { bottomPx, ready ->
+                    RouteMap(
+                        Modifier.fillMaxSize(), trail = detail.trail(), zone = detail.zone.outline, incidents = detail.incidentSpots(),
+                        showStart = true, showEnd = true, fitTrail = ready, bottomPaddingPx = bottomPx,
+                    )
+                },
+                floating = { MapSheetToggle(sheet, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(end = 14.dp, top = 8.dp)) },
+            ) {
+                DetailBody(detail, onGoogleMaps = {
+                    if (!openInGoogleMaps(context, detail)) scope.launch { snackbar.showSnackbar("No hay una aplicación de mapas disponible.") }
+                })
             }
         }
 
-        // Botones flotantes sobre el mapa
-        Box(
-            Modifier.statusBarsPadding().padding(start = 14.dp, top = 8.dp).size(44.dp).shadow(6.dp, CircleShape).clip(CircleShape)
-                .background(RsuColors.Surface).clickable(onClick = onBack),
-            contentAlignment = Alignment.Center,
-        ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Volver", tint = RsuColors.Ink) }
-        if (detail != null) {
-            Box(
-                Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(end = 14.dp, top = 8.dp).size(44.dp).shadow(6.dp, CircleShape)
-                    .clip(CircleShape).background(RsuColors.Surface).clickable(onClick = onOpenMap),
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Rounded.Fullscreen, "Ver el mapa completo", tint = RsuColors.Ink) }
-        }
+        MapRoundButton(Icons.AutoMirrored.Rounded.ArrowBack, "Volver", onBack, Modifier.statusBarsPadding().padding(start = 14.dp, top = 8.dp))
     }
 }
 
 @Composable
-private fun DetailBody(d: TourDetail, onOpenMap: () -> Unit, onGoogleMaps: () -> Unit) {
+private fun DetailBody(d: TourDetail, onGoogleMaps: () -> Unit) {
     val finished = d.finishedAt ?: d.startedAt
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
@@ -203,7 +187,6 @@ private fun DetailBody(d: TourDetail, onOpenMap: () -> Unit, onGoogleMaps: () ->
             T(d.observation?.ifBlank { null } ?: "Sin observaciones.", 14, FontWeight.SemiBold, lineHeight = 20)
         }
 
-        BigButton("Ver recorrido en mapa", onClick = onOpenMap, icon = Icons.Rounded.Route, height = 52.dp, textSize = 15)
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onGoogleMaps).padding(vertical = 8.dp),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
@@ -269,35 +252,5 @@ private fun openInGoogleMaps(context: android.content.Context, d: TourDetail): B
         true
     } catch (e: Exception) {
         false
-    }
-}
-
-/** El mismo recorrido a pantalla completa. */
-@Composable
-fun TourMapScreen(tourId: Long, onBack: () -> Unit) {
-    val vm = appViewModel(key = "tourmap_$tourId") { TourDetailViewModel(it, tourId) }
-    val s by vm.state.collectAsStateWithLifecycle()
-    Box(Modifier.fillMaxSize()) {
-        RouteMap(
-            Modifier.fillMaxSize(), trail = s.detail?.trail().orEmpty(), zone = s.detail?.zone?.outline.orEmpty(), incidents = s.detail?.incidentSpots().orEmpty(),
-            showStart = true, showEnd = true, fitTrail = true,
-        )
-        Box(
-            Modifier.statusBarsPadding().padding(start = 14.dp, top = 8.dp).size(44.dp).shadow(6.dp, CircleShape).clip(CircleShape)
-                .background(RsuColors.Surface).clickable(onClick = onBack),
-            contentAlignment = Alignment.Center,
-        ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Volver", tint = RsuColors.Ink) }
-        s.detail?.let { d ->
-            Row(
-                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp).shadow(8.dp, RoundedCornerShape(18.dp))
-                    .clip(RoundedCornerShape(18.dp)).background(RsuColors.Surface).padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    T("${d.zone.name} · ${Fmt.dateNumeric(d.localDate)}", 14, FontWeight.ExtraBold)
-                    T("${Fmt.time(d.startedAt)} – ${Fmt.time(d.finishedAt ?: d.startedAt)} · ${Fmt.km(d.distanceM)}", 12, FontWeight.SemiBold, RsuColors.Muted)
-                }
-            }
-        }
     }
 }

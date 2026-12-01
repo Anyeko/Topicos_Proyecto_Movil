@@ -4,6 +4,10 @@ import pe.gob.rsu.conductor.data.model.Account
 import pe.gob.rsu.conductor.data.model.Citizen
 import pe.gob.rsu.conductor.data.model.CitizenProgramming
 import pe.gob.rsu.conductor.data.model.CitizenTourSummary
+import pe.gob.rsu.conductor.data.model.CommentList
+import pe.gob.rsu.conductor.data.model.CommentLocation
+import pe.gob.rsu.conductor.data.model.CommentSent
+import pe.gob.rsu.conductor.data.model.DeviceRegistration
 import pe.gob.rsu.conductor.data.model.HistoryResponse
 import pe.gob.rsu.conductor.data.model.Incident
 import pe.gob.rsu.conductor.data.model.IncidentDraft
@@ -15,6 +19,7 @@ import pe.gob.rsu.conductor.data.model.TrackPoint
 import pe.gob.rsu.conductor.data.model.Tour
 import pe.gob.rsu.conductor.data.model.TourDetail
 import pe.gob.rsu.conductor.data.model.TourFollow
+import pe.gob.rsu.conductor.data.model.TruckAlertState
 import pe.gob.rsu.conductor.data.model.Zone
 import java.time.YearMonth
 
@@ -82,4 +87,35 @@ interface CitizenRepository {
 
     /** Califica un recorrido terminado (1 a 5 estrellas y un comentario opcional): si ya lo había calificado, lo corrige. */
     suspend fun rate(tourId: Long, stars: Int, comment: String): RatingSummary
+
+    /** Registra el identificador de Firebase de este teléfono: el servidor responde el tema de su zona y si puede enviar notificaciones. */
+    suspend fun registerDevice(token: String): DeviceRegistration
+
+    /** Al cerrar sesión: el servidor olvida este teléfono (y la casa del aviso si no le queda ninguno). */
+    suspend fun unregisterDevice(token: String)
+
+    /** El aviso «avísame cuando el camión se acerque» que tiene activo hoy (o inactivo). */
+    suspend fun truckAlert(): TruckAlertState
+
+    /**
+     * Activa el aviso para hoy: la casa ([latitude], [longitude]; la app ya la envía redondeada) y a cuántos metros lo quiere. El servidor
+     * avisa una sola vez y solo cuando el camión se ACERCA a esa distancia.
+     */
+    suspend fun setTruckAlert(latitude: Double, longitude: Double, radiusM: Int): TruckAlertState
+
+    /** Quita el aviso (y con él la casa guardada en el servidor). */
+    suspend fun cancelTruckAlert(): TruckAlertState
+
+    /** Sus comentarios y cuántos le quedan por enviar esta hora (como máximo 5 por hora). */
+    suspend fun comments(): CommentList
+
+    /**
+     * Envía un comentario con hasta 3 fotos (JPEG ya reducidas) y, si el vecino quiso, su ubicación actual ([location]). [clientId]
+     * identifica el envío: si se reintenta, el sistema no lo duplica. Al llegar al límite de la hora responde un error con el tiempo
+     * que falta.
+     */
+    suspend fun sendComment(body: String, photos: List<ByteArray>, clientId: String, location: CommentLocation? = null): CommentSent
+
+    /** Los bytes de una foto de un comentario propio (JPEG o PNG), para mostrarla. */
+    suspend fun commentImage(commentId: Long, imageId: Long): ByteArray
 }

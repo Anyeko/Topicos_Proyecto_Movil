@@ -41,6 +41,9 @@ data class MapZone(val id: Long, val outline: List<LatLng>)
  * actual como un círculo. [incidents] marca dónde ocurrió cada incidencia. [topPaddingPx] y [bottomPaddingPx] son lo que tapan las tarjetas de arriba y abajo: los ajustes del
  * mapa (a la zona o a la trayectoria) dejan todo a la vista fuera de ellas.
  *
+ * Con [fitCurrent] el ajuste a la zona incluye también la ubicación actual (si está cerca de ella). Con [centerOn] y [centerTick] el mapa
+ * se acerca a un punto, dejándolo en el centro de lo que se ve fuera de las tarjetas.
+ *
  * [truck] es el camión recolector (la última posición que registró la app del conductor) y se dibuja encima de todo. [otherZones]
  * son las demás zonas, en un tono suave detrás de [zone]; tocar una avisa con [onZoneClick].
  */
@@ -61,6 +64,7 @@ fun RouteMap(
     showEnd: Boolean = false,
     follow: Boolean = false,
     fitTrail: Boolean = false,
+    fitCurrent: Boolean = false,
     topPaddingPx: Int = 0,
     bottomPaddingPx: Int = 0,
     onUserMoved: () -> Unit = {},
@@ -103,6 +107,7 @@ fun RouteMap(
     }
 
     val firstFit = remember { booleanArrayOf(false) }
+    val fitWithCurrent = remember { booleanArrayOf(false) }
     val handledZoneFocus = remember { intArrayOf(0) }
     val handledCenter = remember { intArrayOf(0) }
     val centeredOnMe = remember { booleanArrayOf(false) }
@@ -246,14 +251,35 @@ fun RouteMap(
             if (centerTick != handledCenter[0] && centerOn != null) {
                 handledCenter[0] = centerTick
                 map.controller.setZoom(maxOf(map.zoomLevelDouble, CENTER_MIN_ZOOM))
-                map.controller.animateTo(GeoPoint(centerOn.first, centerOn.second))
+                val target = GeoPoint(centerOn.first, centerOn.second)
+                // El centro del mapa queda detrás de las tarjetas de abajo (y de arriba): si se centra ahí, el punto se esconde detrás
+                // del panel. Se apunta a un punto un poco más abajo para que [centerOn] quede en el centro de lo que sí se ve.
+                val shiftPx = (bottomPaddingPx - topPaddingPx) / 2
+                val aim = if (map.height > 0 && shiftPx != 0) {
+                    val screen = map.projection.toPixels(target, null)
+                    val below = map.projection.fromPixels(screen.x, screen.y + shiftPx)
+                    GeoPoint(below.latitude, below.longitude)
+                } else {
+                    target
+                }
+                map.controller.animateTo(aim)
             }
+
+            // Con [fitCurrent] el ajuste incluye a la persona, pero solo si está cerca de la zona: desde otra ciudad el mapa quedaría tan
+            // alejado que la zona no se vería (el botón «Mi ubicación» sí la lleva hasta donde esté).
+            val nearHere = here?.takeIf { fitCurrent && zonePoints.size >= 3 && isNear(BoundingBox.fromGeoPoints(zonePoints), it) }
 
             when {
                 // El primer ajuste (a toda la trayectoria, la zona y el camión) se hace una sola vez; después ya no tapa los demás.
                 fitTrail && !firstFit[0] && (points.isNotEmpty() || zonePoints.isNotEmpty() || otherPoints.isNotEmpty()) -> {
                     firstFit[0] = true
-                    fitTo(points + zonePoints + otherPoints + listOfNotNull(truckPoint), false)
+                    if (here != null) fitWithCurrent[0] = true
+                    fitTo(points + zonePoints + otherPoints + listOfNotNull(truckPoint, nearHere), false)
+                }
+                // La primera posición suele llegar después de abrir el mapa: se ajusta una vez más para que se vean la zona y la persona.
+                nearHere != null && firstFit[0] && !fitWithCurrent[0] -> {
+                    fitWithCurrent[0] = true
+                    fitTo(points + zonePoints + otherPoints + listOfNotNull(truckPoint, nearHere), true)
                 }
                 zoneFocus != handledZoneFocus[0] && zonePoints.isNotEmpty() -> {
                     handledZoneFocus[0] = zoneFocus
@@ -281,6 +307,11 @@ fun RouteMap(
         },
     )
 }
+
+/** ¿El punto está dentro del recuadro o a lo sumo a ≈ 3 km de él? */
+private fun isNear(box: BoundingBox, point: GeoPoint, marginDeg: Double = 0.03): Boolean =
+    point.latitude in (box.latSouth - marginDeg)..(box.latNorth + marginDeg) &&
+        point.longitude in (box.lonWest - marginDeg)..(box.lonEast + marginDeg)
 
 /** Cuánto se agranda un mosaico de 256 px por cada unidad de densidad de pantalla (en un teléfono de 520 dpi: 1,6 veces). */
 private const val TILE_SCALE_PER_DENSITY = 0.5f

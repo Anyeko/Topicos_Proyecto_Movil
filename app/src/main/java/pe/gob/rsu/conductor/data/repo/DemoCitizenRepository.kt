@@ -4,7 +4,13 @@ import kotlinx.coroutines.delay
 import pe.gob.rsu.conductor.data.model.Account
 import pe.gob.rsu.conductor.data.model.Citizen
 import pe.gob.rsu.conductor.data.model.CitizenProgramming
+import pe.gob.rsu.conductor.data.model.CitizenComment
 import pe.gob.rsu.conductor.data.model.CitizenTourSummary
+import pe.gob.rsu.conductor.data.model.CommentImage
+import pe.gob.rsu.conductor.data.model.CommentList
+import pe.gob.rsu.conductor.data.model.CommentLocation
+import pe.gob.rsu.conductor.data.model.CommentQuota
+import pe.gob.rsu.conductor.data.model.CommentSent
 import pe.gob.rsu.conductor.data.model.FollowPoint
 import pe.gob.rsu.conductor.data.model.FollowPosition
 import pe.gob.rsu.conductor.data.model.MyRating
@@ -17,6 +23,8 @@ import pe.gob.rsu.conductor.data.model.STATE_PAUSED
 import pe.gob.rsu.conductor.data.model.STATE_RUNNING
 import pe.gob.rsu.conductor.data.model.Shift
 import pe.gob.rsu.conductor.data.model.TourFollow
+import pe.gob.rsu.conductor.data.model.TruckAlertState
+import pe.gob.rsu.conductor.data.model.DeviceRegistration
 import pe.gob.rsu.conductor.data.model.TourRef
 import pe.gob.rsu.conductor.data.model.TrackPoint
 import pe.gob.rsu.conductor.data.model.Vehicle
@@ -63,8 +71,8 @@ object DemoData {
         zone: Zone,
         vehicle: Vehicle,
         schedule: Shift,
-        driver: String,
-        assistants: List<String>,
+        driver: String? = null,
+        assistants: List<String> = emptyList(),
         points: List<TrackPoint>,
         after: Long,
         paused: Boolean = false,
@@ -85,7 +93,7 @@ object DemoData {
             startedAt = startedAt, finishedAt = finishedAt,
             elapsedS = ((end ?: System.currentTimeMillis()) - started) / 1000,
             zone = zone, vehicle = vehicle, schedule = schedule,
-            driver = PersonName(driver), assistants = assistants.map(::PersonName),
+            driver = driver?.let(::PersonName), assistants = assistants.map(::PersonName),
             distanceM = distanceM,
             position = last?.let { FollowPosition(it.latitude, it.longitude, it.recordedAt, 18) },
             signalAt = last?.recordedAt,
@@ -103,6 +111,10 @@ class DemoCitizenRepository(private val session: SessionStore) : CitizenReposito
     private var citizen = DemoData.citizen
     private val myRatings = mutableMapOf<Long, MyRating>()
     private val appStart = System.currentTimeMillis()
+    private val myComments = mutableListOf<CitizenComment>()
+    private val sentAt = mutableListOf<Long>()
+    private val myPhotos = mutableMapOf<Long, ByteArray>()
+    private var lastPhotoId = 0L
 
     override suspend fun register(form: RegisterRequest): Account {
         delay(700)
@@ -165,8 +177,7 @@ class DemoCitizenRepository(private val session: SessionStore) : CitizenReposito
             return DemoData.follow(
                 id = LIVE_TOUR_ID, programmingId = LocalDate.now().toEpochDay(), date = LocalDate.now().toString(),
                 startedAt = Instant.ofEpochMilli(started).toString(), finishedAt = null, zone = zone,
-                vehicle = DemoData.vehicles[0], schedule = DemoData.shifts[0], driver = "Juan Pérez",
-                assistants = listOf("Carlos López", "Luis García"), points = DemoData.simulatedPoints(started), after = after,
+                vehicle = DemoData.vehicles[0], schedule = DemoData.shifts[0], points = DemoData.simulatedPoints(started), after = after,
             )
         }
         val day = LocalDate.ofEpochDay(tourId - TOUR_ID_BASE)
@@ -177,7 +188,7 @@ class DemoCitizenRepository(private val session: SessionStore) : CitizenReposito
         return DemoData.follow(
             id = tourId, programmingId = p.id, date = day.toString(), startedAt = start.toString(),
             finishedAt = start.plusSeconds(7L * 3600 + 40 * 60).toString(), zone = p.zone, vehicle = DemoData.vehicles[(day.toEpochDay() % 3).toInt()],
-            schedule = p.schedule, driver = "Juan Pérez", assistants = listOf("Carlos López", "Luis García"), points = points, after = after,
+            schedule = p.schedule, points = points, after = after,
             distanceM = 28_000L + day.toEpochDay() % 9 * 600, rating = ratingOf(tourId),
         )
     }
@@ -187,6 +198,66 @@ class DemoCitizenRepository(private val session: SessionStore) : CitizenReposito
         if (stars !in 1..5) throw ApiException("Elija de 1 a 5 estrellas.")
         myRatings[tourId] = MyRating(stars, comment.trim().ifEmpty { null }, Instant.now().toString())
         return ratingOf(tourId)
+    }
+
+    // En la demostración no hay servidor ni Firebase: el aviso «se acerca el camión» se puede activar y quitar, pero no llega nada.
+    private var demoAlert = TruckAlertState(options = listOf(200, 300, 500, 1000), enabled = false)
+
+    override suspend fun registerDevice(token: String): DeviceRegistration = DeviceRegistration(topic = null, enabled = false)
+
+    override suspend fun unregisterDevice(token: String) = Unit
+
+    override suspend fun truckAlert(): TruckAlertState = demoAlert
+
+    override suspend fun setTruckAlert(latitude: Double, longitude: Double, radiusM: Int): TruckAlertState {
+        delay(300)
+        demoAlert = demoAlert.copy(active = true, radiusM = radiusM, validOn = LocalDate.now().toString(), notified = false)
+        return demoAlert
+    }
+
+    override suspend fun cancelTruckAlert(): TruckAlertState {
+        demoAlert = demoAlert.copy(active = false, radiusM = null, validOn = null, notified = false)
+        return demoAlert
+    }
+
+    override suspend fun comments(): CommentList {
+        delay(250)
+        return CommentList(myComments.sortedByDescending { it.id }, quota())
+    }
+
+    override suspend fun commentImage(commentId: Long, imageId: Long): ByteArray {
+        delay(250)
+        return myPhotos[imageId] ?: throw ApiException("No se encontró lo que busca.", 404)
+    }
+
+    override suspend fun sendComment(body: String, photos: List<ByteArray>, clientId: String, location: CommentLocation?): CommentSent {
+        delay(600)
+        val text = body.trim()
+        if (text.length < 5) throw ApiException("El comentario debe tener al menos 5 caracteres.", 422)
+        if (photos.size > 3) throw ApiException("Puede adjuntar hasta 3 fotos.", 422)
+        val quota = quota()
+        if (quota.remaining == 0) {
+            val minutes = ((quota.retryAfter ?: 60) + 59) / 60
+            throw ApiException("Ya envió ${quota.limit} comentarios en la última hora. Podrá enviar otro en $minutes ${if (minutes == 1L) "minuto" else "minutos"}.", 429)
+        }
+        // Las fotos se guardan en memoria con un número propio, como el servidor: el comentario solo dice cuáles tiene.
+        val images = photos.map { bytes -> CommentImage(++lastPhotoId).also { myPhotos[it.id] = bytes } }
+        val comment = CitizenComment(
+            id = myComments.size + 1L, body = text, status = "pending", statusLabel = "Pendiente",
+            createdAt = Instant.now().toString(), imagesCount = photos.size, images = images, location = location,
+        )
+        sentAt += System.currentTimeMillis()
+        myComments += comment
+        return CommentSent(comment, quota())
+    }
+
+    /** Cuántos comentarios lleva en la última hora (como el sistema: a lo más 5 por hora). */
+    private fun quota(): CommentQuota {
+        val now = System.currentTimeMillis()
+        val recent = sentAt.filter { now - it < HOUR_MS }.sorted()
+        val remaining = (COMMENT_LIMIT - recent.size).coerceAtLeast(0)
+        val retry = if (remaining == 0) ((recent[recent.size - COMMENT_LIMIT] + HOUR_MS - now) / 1000).coerceAtLeast(1) else null
+        return CommentQuota(COMMENT_LIMIT, recent.size, remaining, retryAfter = retry)
     }
 
     // ---- datos de ejemplo -----------------------------------------------------------------------------------------------
@@ -222,8 +293,6 @@ class DemoCitizenRepository(private val session: SessionStore) : CitizenReposito
             zone = if (detail) zone else zone.copy(polygon = emptyList()),
             schedule = shift, tour = tour,
             vehicle = if (detail) DemoData.vehicles[(day.toEpochDay() % 3).toInt()] else null,
-            driver = if (detail) PersonName("Juan Pérez") else null,
-            assistants = if (detail) listOf(PersonName("Carlos López"), PersonName("Luis García")) else emptyList(),
         )
     }
 
@@ -233,5 +302,8 @@ class DemoCitizenRepository(private val session: SessionStore) : CitizenReposito
 
         /** Los recorridos de días pasados se identifican por su fecha. */
         const val TOUR_ID_BASE = 100_000L
+
+        const val COMMENT_LIMIT = 5
+        const val HOUR_MS = 3_600_000L
     }
 }

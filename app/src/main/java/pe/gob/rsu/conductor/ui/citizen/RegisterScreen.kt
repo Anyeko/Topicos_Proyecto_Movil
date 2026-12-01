@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -179,7 +180,7 @@ fun RegisterScreen(savedState: SavedStateHandle, onBack: () -> Unit, onPickZone:
                     Image(painterResource(R.drawable.escudo_municipalidad), "Escudo de la municipalidad", Modifier.size(58.dp))
                 }
                 Spacer(Modifier.height(10.dp))
-                T("RSU Ciudadano", 25, FontWeight.ExtraBold, RsuColors.Brand700, lineHeight = 30)
+                T(stringResource(R.string.app_name), 25, FontWeight.ExtraBold, RsuColors.Brand700, lineHeight = 30)
                 T("Juntos por una ciudad más limpia", 14, FontWeight.SemiBold, RsuColors.Muted, align = TextAlign.Center)
             }
             Spacer(Modifier.height(18.dp))

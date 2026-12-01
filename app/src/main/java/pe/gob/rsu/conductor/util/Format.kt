@@ -48,6 +48,13 @@ object Fmt {
         return "%02d:%02d".format(t.hour, t.minute)
     }
 
+    /** Fecha y hora local «dd/MM/aaaa HH:mm» de una fecha ISO 8601 (vacío si no se puede leer). */
+    fun dateTime(iso: String?): String {
+        if (iso.isNullOrBlank()) return ""
+        val t = runCatching { OffsetDateTime.parse(iso).atZoneSameInstant(ZoneId.systemDefault()).toLocalDateTime() }.getOrNull() ?: return ""
+        return "%02d/%02d/%04d %02d:%02d".format(t.dayOfMonth, t.monthValue, t.year, t.hour, t.minute)
+    }
+
     /** Hora local «HH:mm» de un instante en milisegundos. */
     fun timeOf(millis: Long): String {
         val t = java.time.Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalTime()
@@ -55,6 +62,16 @@ object Fmt {
     }
 
     fun millis(iso: String): Long = OffsetDateTime.parse(iso).toInstant().toEpochMilli()
+
+    /**
+     * Segundos que pasaron desde una fecha ISO 8601 hasta [nowMillis]; null si no hay fecha o no se puede leer: una fecha mal escrita nunca
+     * debe cerrar la pantalla. Se lee como fecha con desfase (el sistema manda «2026-12-01T04:30:12-05:00»): `Instant.parse` solo acepta
+     * ese formato desde Android 14 y en un teléfono anterior lanzaba una excepción que cerraba la app.
+     */
+    fun secondsSince(iso: String?, nowMillis: Long = System.currentTimeMillis()): Long? {
+        if (iso.isNullOrBlank()) return null
+        return runCatching { (nowMillis - millis(iso)) / 1000 }.getOrNull()
+    }
 
     /** «00:12:34» */
     fun clock(seconds: Long): String {

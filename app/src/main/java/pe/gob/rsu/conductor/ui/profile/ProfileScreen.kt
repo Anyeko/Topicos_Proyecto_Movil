@@ -93,6 +93,8 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
 
     fun logout(onDone: () -> Unit) {
         viewModelScope.launch {
+            // Primero el servidor olvida este teléfono (y la casa del aviso «se acerca el camión»): ya cerrada la sesión no podría.
+            if (container.session.role == Role.CITIZEN) container.push.unregister()
             container.repository.logout()
             onDone()
         }

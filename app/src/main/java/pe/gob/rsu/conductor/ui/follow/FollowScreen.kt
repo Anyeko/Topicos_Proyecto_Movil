@@ -1,7 +1,6 @@
 package pe.gob.rsu.conductor.ui.follow
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,15 +9,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
@@ -46,7 +41,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -68,15 +62,18 @@ import pe.gob.rsu.conductor.ui.components.Dot
 import pe.gob.rsu.conductor.ui.components.EmptyState
 import pe.gob.rsu.conductor.ui.components.LatLng
 import pe.gob.rsu.conductor.ui.components.LocalSnackbar
+import pe.gob.rsu.conductor.ui.components.MapRoundButton
+import pe.gob.rsu.conductor.ui.components.MapSheetToggle
+import pe.gob.rsu.conductor.ui.components.MapWithSheet
 import pe.gob.rsu.conductor.ui.components.RouteMap
 import pe.gob.rsu.conductor.ui.components.StarRow
 import pe.gob.rsu.conductor.ui.components.StatusChip
 import pe.gob.rsu.conductor.ui.components.T
 import pe.gob.rsu.conductor.ui.components.Tone
+import pe.gob.rsu.conductor.ui.components.rememberMapSheetState
 import pe.gob.rsu.conductor.ui.components.rememberLocationRequester
 import pe.gob.rsu.conductor.ui.theme.RsuColors
 import pe.gob.rsu.conductor.util.Fmt
-import java.time.Instant
 
 /** Cada cuánto se vuelve a consultar el recorrido en vivo (la última posición que guardó la app del conductor). */
 private const val POLL_MS = 5_000L
@@ -148,24 +145,43 @@ fun FollowScreen(tourId: Long, kind: FollowKind, onBack: () -> Unit, onRate: (Lo
 
     val trail = s.points.map { it.latitude to it.longitude }
     val truck: LatLng? = if (live) (tour?.position?.let { it.latitude to it.longitude } ?: trail.lastOrNull()) else null
-    val density = LocalContext.current.resources.displayMetrics.density
-    val cardOverlapPx = (34 * density).toInt()
+    val sheet = rememberMapSheetState()
+    val sheetTitle = when {
+        tour == null -> ""
+        live -> "${tour.zone.name} · ${if (tour.isPaused) "En pausa" else "En curso"}"
+        else -> "${tour.zone.name} · ${Fmt.dateNumeric(tour.localDate)}"
+    }
 
+    // El mapa ocupa toda la pantalla y el panel de datos se minimiza sobre él: no se abre otra pantalla ni cambia el tamaño del mapa.
     Box(Modifier.fillMaxSize().background(RsuColors.Bg)) {
-        RouteMap(
-            Modifier.fillMaxWidth().height(340.dp), trail = trail, zone = tour?.zone?.outline.orEmpty(), current = me, truck = truck,
-            showStart = true, showEnd = !live, fitTrail = true, bottomPaddingPx = cardOverlapPx, centerOn = centerOn, centerTick = centerTick,
-        )
-
-        Column(
-            Modifier.fillMaxSize().padding(top = 306.dp).shadow(14.dp, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(RsuColors.Surface)
-                .verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 20.dp),
+        MapWithSheet(
+            state = sheet,
+            title = sheetTitle,
+            map = { bottomPx, ready ->
+                RouteMap(
+                    Modifier.fillMaxSize(), trail = trail, zone = tour?.zone?.outline.orEmpty(), current = me, truck = truck,
+                    showStart = true, showEnd = !live, fitTrail = ready, bottomPaddingPx = bottomPx, centerOn = centerOn, centerTick = centerTick,
+                )
+            },
+            floating = {
+                MapRoundButton(Icons.AutoMirrored.Rounded.ArrowBack, "Volver", onBack, Modifier.statusBarsPadding().padding(start = 14.dp, top = 8.dp))
+                Column(
+                    Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(end = 14.dp, top = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    MapSheetToggle(sheet)
+                    MapRoundButton(Icons.Rounded.MyLocation, "Mi ubicación", askLocation)
+                    if (truck != null) {
+                        MapRoundButton(Icons.Rounded.LocalShipping, "Ver el camión", {
+                            centerOn = truck
+                            centerTick++
+                        })
+                    }
+                }
+            },
         ) {
-            Box(Modifier.padding(top = 10.dp).size(width = 44.dp, height = 5.dp).clip(RoundedCornerShape(3.dp)).background(RsuColors.Disabled).align(Alignment.CenterHorizontally))
-            Spacer(Modifier.height(14.dp))
             when {
-                tour != null && live -> LiveBody(tour, elapsed, s.offline, s.updatedAt)
+                tour != null && live -> LiveBody(tour, elapsed, s.offline, s.updatedAt, routeVisible = kind == FollowKind.STAFF)
                 tour != null -> FinishedBody(tour, kind, onRate)
                 s.loading -> Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = RsuColors.Brand) }
                 else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -173,38 +189,14 @@ fun FollowScreen(tourId: Long, kind: FollowKind, onBack: () -> Unit, onRate: (Lo
                     BigButton("Reintentar", onClick = vm::refresh, icon = Icons.Rounded.Refresh, height = 48.dp, textSize = 14)
                 }
             }
-            Spacer(Modifier.height(20.dp))
-        }
-
-        // Botones flotantes sobre el mapa.
-        RoundButton(Icons.AutoMirrored.Rounded.ArrowBack, "Volver", onBack, Modifier.statusBarsPadding().padding(start = 14.dp, top = 8.dp))
-        Column(
-            Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(end = 14.dp, top = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            RoundButton(Icons.Rounded.MyLocation, "Mi ubicación", askLocation)
-            if (truck != null) {
-                RoundButton(Icons.Rounded.LocalShipping, "Ver el camión", {
-                    centerOn = truck
-                    centerTick++
-                })
-            }
         }
     }
-}
-
-@Composable
-private fun RoundButton(icon: ImageVector, description: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Box(
-        modifier.size(44.dp).shadow(6.dp, CircleShape).clip(CircleShape).background(RsuColors.Surface).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { Icon(icon, description, tint = RsuColors.Ink) }
 }
 
 // ---- En curso ---------------------------------------------------------------------------------------------------------
 
 @Composable
-private fun LiveBody(t: TourFollow, elapsedS: Long, offline: Boolean, updatedAt: java.time.LocalTime?) {
+private fun LiveBody(t: TourFollow, elapsedS: Long, offline: Boolean, updatedAt: java.time.LocalTime?, routeVisible: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Row(
@@ -233,7 +225,8 @@ private fun LiveBody(t: TourFollow, elapsedS: Long, offline: Boolean, updatedAt:
         ) {
             LegendItem("Tu ubicación") { Dot(RsuColors.Brand, 12.dp) }
             LegendItem("Camión") { androidx.compose.foundation.Image(painterResource(R.drawable.ic_pin_truck), null, Modifier.size(22.dp)) }
-            LegendItem("Recorrido") { Box(Modifier.size(width = 20.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(RsuColors.Brand)) }
+            // El vecino ve solo dónde está el camión ahora; la ruta que hizo la ve el personal y, al terminar, el historial.
+            if (routeVisible) LegendItem("Recorrido") { Box(Modifier.size(width = 20.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(RsuColors.Brand)) }
         }
 
         Row(
@@ -242,11 +235,17 @@ private fun LiveBody(t: TourFollow, elapsedS: Long, offline: Boolean, updatedAt:
         ) {
             Icon(if (offline) Icons.Rounded.WifiOff else Icons.Rounded.Route, null, tint = if (offline) RsuColors.WarnDark else RsuColors.Brand700, modifier = Modifier.size(20.dp))
             Column {
-                T(if (offline) "Sin conexión: se reintenta solo" else "Recorrido en tiempo real", 13, FontWeight.ExtraBold, if (offline) RsuColors.WarnText else RsuColors.Brand700)
                 T(
-                    if (updatedAt != null) "Se actualiza cada 5 s · última vez %02d:%02d:%02d".format(updatedAt.hour, updatedAt.minute, updatedAt.second) else "Se actualiza cada 5 s",
-                    11, FontWeight.SemiBold, RsuColors.Muted, lineHeight = 14,
+                    if (offline) "Sin conexión: se reintenta solo" else if (routeVisible) "Recorrido en tiempo real" else "Posición del camión en tiempo real",
+                    13, FontWeight.ExtraBold, if (offline) RsuColors.WarnText else RsuColors.Brand700,
                 )
+                // Cada cuánto se consulta es un detalle técnico: solo el personal lo ve; al vecino basta con saber que es en tiempo real.
+                if (routeVisible) {
+                    T(
+                        if (updatedAt != null) "Se actualiza cada 5 s · última vez %02d:%02d:%02d".format(updatedAt.hour, updatedAt.minute, updatedAt.second) else "Se actualiza cada 5 s",
+                        11, FontWeight.SemiBold, RsuColors.Muted, lineHeight = 14,
+                    )
+                }
             }
         }
     }
@@ -256,7 +255,7 @@ private fun LiveBody(t: TourFollow, elapsedS: Long, offline: Boolean, updatedAt:
 @Composable
 private fun SignalNote(t: TourFollow) {
     if (t.isPaused) return
-    val seconds = t.signalAt?.let { (System.currentTimeMillis() - Instant.parse(it).toEpochMilli()) / 1000 }
+    val seconds = Fmt.secondsSince(t.signalAt)
     when {
         t.position == null -> Note("Todavía no hay una posición del camión. Aparecerá cuando su conductor la envíe.")
         seconds != null && seconds > SIGNAL_LOST_AFTER_S -> Note("Sin señal reciente del camión (hace ${seconds / 60} min). Se muestra su última posición.")
@@ -303,8 +302,11 @@ private fun FinishedBody(t: TourFollow, kind: FollowKind, onRate: (Long) -> Unit
 
         Info(Icons.Rounded.Place, "Zona", t.zone.name)
         Info(Icons.Rounded.LocalShipping, "Vehículo", "${t.vehicle.name} (${t.vehicle.plate})")
-        t.driver?.let { Info(Icons.Rounded.Person, "Conductor", it.name) }
-        if (t.assistants.isNotEmpty()) Info(Icons.Rounded.Groups, "Ayudantes", t.assistants.joinToString(", ") { it.name })
+        // Los nombres del personal los ve solo el personal (el ayudante); el vecino nunca los recibe.
+        if (kind == FollowKind.STAFF) {
+            t.driver?.let { Info(Icons.Rounded.Person, "Conductor", it.name) }
+            if (t.assistants.isNotEmpty()) Info(Icons.Rounded.Groups, "Ayudantes", t.assistants.joinToString(", ") { it.name })
+        }
         t.distanceM?.let { Info(Icons.Rounded.Route, "Distancia", Fmt.km(it)) }
 
         if (kind == FollowKind.CITIZEN) RatingBox(t, onRate)

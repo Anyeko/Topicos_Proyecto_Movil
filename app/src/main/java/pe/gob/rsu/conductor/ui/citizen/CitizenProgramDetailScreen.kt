@@ -5,22 +5,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LocalShipping
-import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Schedule
@@ -29,9 +24,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -48,18 +49,30 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import pe.gob.rsu.conductor.AppContainer
+import pe.gob.rsu.conductor.RsuApp
 import pe.gob.rsu.conductor.data.model.CitizenProgramming
 import pe.gob.rsu.conductor.data.repo.ApiException
 import pe.gob.rsu.conductor.ui.appViewModel
 import pe.gob.rsu.conductor.ui.components.BigButton
 import pe.gob.rsu.conductor.ui.components.ButtonStyle
 import pe.gob.rsu.conductor.ui.components.EmptyState
+import pe.gob.rsu.conductor.ui.components.LatLng
+import pe.gob.rsu.conductor.ui.components.LocalSnackbar
+import pe.gob.rsu.conductor.ui.components.MapRoundButton
+import pe.gob.rsu.conductor.ui.components.MapSheetToggle
+import pe.gob.rsu.conductor.ui.components.MapWithSheet
 import pe.gob.rsu.conductor.ui.components.RouteMap
 import pe.gob.rsu.conductor.ui.components.StatusChip
 import pe.gob.rsu.conductor.ui.components.T
+import pe.gob.rsu.conductor.ui.components.hasLocationPermission
+import pe.gob.rsu.conductor.ui.components.rememberLocationRequester
+import pe.gob.rsu.conductor.ui.components.rememberMapSheetState
 import pe.gob.rsu.conductor.ui.theme.RsuColors
 import pe.gob.rsu.conductor.util.Fmt
 import java.time.LocalDate
+
+/** ¿Ya se le pidió el permiso de ubicación al entrar a un detalle en esta sesión de la app? Si lo negó, no se insiste en cada pantalla. */
+private var askedLocationThisSession = false
 
 data class CitizenProgramDetailState(
     val loading: Boolean = true,
@@ -108,6 +121,53 @@ fun CitizenProgramDetailScreen(id: Long, onBack: () -> Unit, onFollow: (Long) ->
         }
     }
 
+    val sheet = rememberMapSheetState()
+
+    // «Mi ubicación»: al entrar se muestra dónde está la persona (si ya dio el permiso; si no, se le pide una sola vez por sesión). El botón
+    // del mapa además centra el mapa en ella, avisa si falta el permiso o el GPS y vuelve a pedirlos.
+    val context = LocalContext.current
+    val container = remember { (context.applicationContext as RsuApp).container }
+    val snackbar = LocalSnackbar.current
+    val scope = rememberCoroutineScope()
+    var me by remember { mutableStateOf<LatLng?>(null) }
+    var showMe by remember { mutableStateOf(false) }
+    var centerRequested by remember { mutableStateOf(false) }
+    var centerWhenFound by remember { mutableStateOf(false) }
+    var centerOn by remember { mutableStateOf<LatLng?>(null) }
+    var centerTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(showMe) {
+        if (showMe) container.locationSource.updates(5_000).collect { me = it.latitude to it.longitude }
+    }
+    // Al tener la primera posición, el mapa se centra en ella una vez (después la persona mueve el mapa a su gusto).
+    LaunchedEffect(me, centerWhenFound) {
+        val here = me
+        if (centerWhenFound && here != null) {
+            centerOn = here
+            centerTick++
+            centerWhenFound = false
+        }
+    }
+    val askLocation = rememberLocationRequester(
+        onGranted = {
+            if (centerRequested && !container.locationSource.enabled()) {
+                scope.launch { snackbar.showSnackbar("Encienda la ubicación del teléfono para ver dónde está usted.") }
+            }
+            showMe = true
+            if (centerRequested) centerWhenFound = true
+        },
+        onDenied = {
+            if (centerRequested) scope.launch { snackbar.showSnackbar("Sin el permiso de ubicación no se puede mostrar dónde está usted.") }
+        },
+    )
+
+    // Al entrar: con el permiso ya concedido se muestra de inmediato; sin él se pide una vez por sesión (no en cada pantalla que se abra).
+    LaunchedEffect(Unit) {
+        if (hasLocationPermission(context) || !askedLocationThisSession) {
+            askedLocationThisSession = true
+            askLocation()
+        }
+    }
+
     Column(Modifier.fillMaxSize()) {
         CitizenTopBar("Detalle de la programación", onBack)
 
@@ -115,7 +175,36 @@ fun CitizenProgramDetailScreen(id: Long, onBack: () -> Unit, onFollow: (Long) ->
             when {
                 s.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = RsuColors.Brand) }
                 p == null -> EmptyState(Icons.Rounded.CalendarMonth, "No se pudo cargar la programación", s.error ?: "Intente de nuevo.", Modifier.align(Alignment.Center))
-                else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                else -> MapWithSheet(
+                    state = sheet,
+                    title = "${p.zone.name} · ${Fmt.dateNumeric(p.localDate)}",
+                    map = { bottomPx, ready ->
+                        if (p.zone.outline.size >= 3) {
+                            RouteMap(
+                                Modifier.fillMaxSize(), zone = p.zone.outline, current = me, fitTrail = ready, fitCurrent = !centerRequested,
+                                bottomPaddingPx = bottomPx, centerOn = centerOn, centerTick = centerTick,
+                            )
+                        } else {
+                            Box(Modifier.fillMaxSize().background(RsuColors.Gray), contentAlignment = Alignment.Center) {
+                                T("La zona todavía no tiene su mapa.", 13, FontWeight.SemiBold, RsuColors.Muted)
+                            }
+                        }
+                    },
+                    floating = {
+                        if (p.zone.outline.size >= 3) {
+                            Column(
+                                Modifier.align(Alignment.TopEnd).padding(end = 14.dp, top = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                MapSheetToggle(sheet)
+                                MapRoundButton(Icons.Rounded.MyLocation, "Mi ubicación", {
+                                    centerRequested = true
+                                    askLocation()
+                                })
+                            }
+                        }
+                    },
+                ) {
                     Detail(p, onFollow)
                 }
             }
@@ -140,20 +229,13 @@ private fun Detail(p: CitizenProgramming, onFollow: (Long) -> Unit) {
     ) {
         Line(Icons.Rounded.Place, "Zona", p.zone.name)
         p.vehicle?.let { Line(Icons.Rounded.LocalShipping, "Vehículo", "${it.name} (${it.plate})") }
-        p.driver?.let { Line(Icons.Rounded.Person, "Conductor", it.name) }
-        if (p.assistants.isNotEmpty()) Line(Icons.Rounded.Groups, "Ayudantes", p.assistants.joinToString(", ") { it.name })
         Line(Icons.Rounded.Schedule, "Turno", Fmt.shift(p.schedule.name, p.schedule.start, p.schedule.end))
     }
 
-    T("MAPA DE LA ZONA", 11, FontWeight.ExtraBold, RsuColors.Soft, letterSpacing = 1f)
-    if (p.zone.outline.size >= 3) {
-        RouteMap(Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(18.dp)), zone = p.zone.outline, fitTrail = true)
-    } else {
-        Box(Modifier.fillMaxWidth().height(90.dp).clip(RoundedCornerShape(18.dp)).background(RsuColors.Gray), contentAlignment = Alignment.Center) {
-            T("La zona todavía no tiene su mapa.", 13, FontWeight.SemiBold, RsuColors.Muted)
-        }
-    }
     p.zone.description?.let { T(it, 13, FontWeight.Medium, RsuColors.Muted, lineHeight = 18) }
+
+    // Solo el día de hoy y mientras el camión no termina: «avísame cuando esté a X cuadras».
+    if (p.localDate == LocalDate.now() && p.tour?.isFinished != true) TruckAlertCard()
 
     val tour = p.tour
     when {
@@ -164,10 +246,9 @@ private fun Detail(p: CitizenProgramming, onFollow: (Long) -> Unit) {
                 12, FontWeight.SemiBold, RsuColors.Muted, align = TextAlign.Center, modifier = Modifier.fillMaxWidth(), lineHeight = 17,
             )
         }
-        tour.isLive -> BigButton("Ver recorrido en tiempo real", onClick = { onFollow(tour.id) }, icon = Icons.Rounded.Route)
+        tour.isLive -> BigButton("Ver dónde está el camión", onClick = { onFollow(tour.id) }, icon = Icons.Rounded.Route)
         else -> BigButton("Ver recorrido en el mapa", onClick = { onFollow(tour.id) }, icon = Icons.Rounded.Route)
     }
-    Spacer(Modifier.height(8.dp))
 }
 
 @Composable

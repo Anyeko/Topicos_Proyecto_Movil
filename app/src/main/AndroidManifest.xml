@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Al reiniciar el teléfono se vuelve a programar el recordatorio de sacar la basura. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Permite pedir al usuario que la app funcione sin ahorro de batería (el recorrido se registra con la pantalla apagada). -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Vibra una vez cuando el vehículo sale de su zona. No pide nada al usuario. -->
@@ -43,6 +45,23 @@
             android:name=".location.TrackingService"
             android:exported="false"
             android:foregroundServiceType="location" />
+
+        <!-- Notificaciones push (Firebase): el sistema despierta este servicio cuando llega un aviso, aunque la app esté cerrada. -->
+        <service android:name=".push.RsuMessagingService" android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_stat_route" />
+        <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="aviso_camion" />
+
+        <receiver android:name=".alerts.ReminderReceiver" android:exported="false" />
+
+        <receiver android:name=".alerts.BootReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Entrega a la cámara la dirección del archivo donde debe guardar la foto de la incidencia. -->
         <provider

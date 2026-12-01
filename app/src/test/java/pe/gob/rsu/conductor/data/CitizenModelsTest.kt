@@ -111,10 +111,8 @@ class CitizenModelsTest {
         assertNull(p.tour)
         assertNull(p.liveTour)
         assertFalse(p.isFinished)
-        // El listado no trae el personal ni el vehículo.
+        // El listado no trae el vehículo.
         assertNull(p.vehicle)
-        assertNull(p.driver)
-        assertTrue(p.assistants.isEmpty())
     }
 
     @Test
@@ -132,7 +130,7 @@ class CitizenModelsTest {
     }
 
     @Test
-    fun `el detalle de la programacion trae el vehiculo y el personal solo con sus nombres`() {
+    fun `el detalle de la programacion trae el vehiculo y el vecino no recibe los nombres del personal`() {
         val body = """
             {"id":41,"date":"2026-11-07","status":"programado",
              "zone":{"id":1,"name":"Zona Norte","polygon":[[-6.76,-79.845],[-6.756,-79.845],[-6.756,-79.84]]},
@@ -144,9 +142,9 @@ class CitizenModelsTest {
         val p = json.decodeFromString<CitizenProgramming>(body)
 
         assertEquals("ABC-123", p.vehicle?.plate)
-        assertEquals("Juan Pérez", p.driver?.name)
-        assertEquals(listOf("Carlos López", "Luis García"), p.assistants.map { it.name })
         assertEquals(3, p.zone.outline.size)
+        // El modelo del vecino ni siquiera tiene dónde guardar al conductor o a los ayudantes: aunque un servidor viejo los enviara, se ignoran.
+        assertTrue(CitizenProgramming::class.java.declaredFields.none { it.name == "driver" || it.name == "assistants" })
     }
 
     private val follow = """

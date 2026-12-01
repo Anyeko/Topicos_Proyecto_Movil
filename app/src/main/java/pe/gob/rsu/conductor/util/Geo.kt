@@ -30,6 +30,39 @@ object Geo {
         return meters > JITTER_M && meters / seconds > MAX_SPEED_MS
     }
 
+    /** Lo mínimo que debe alejarse el vehículo del último punto de la ruta para registrar otro (sin dato de precisión). */
+    const val MIN_MOVE_M = 3.0
+
+    /**
+     * Un teléfono parado «camina» varios metros alrededor de su posición real (5 a 15 m en la calle) y cada lectura cae a una distancia
+     * distinta de la anterior, así que con un umbral fijo casi todas parecían movimiento. El umbral crece con el error que declara la
+     * propia lectura: dos lecturas con error «a» se separan más de 2,5·a en menos del 5 % de los casos. Es la misma regla del servidor
+     * (`RouteMetrics`): lo que la app no registra, el servidor tampoco lo habría guardado.
+     */
+    const val ACCURACY_FACTOR = 2.5
+
+    /** Tope de ese umbral: con un error enorme igual hay que registrar que el camión avanza. */
+    const val MAX_THRESHOLD_M = 30.0
+
+    /**
+     * Velocidad (m/s, unos 1,8 km/h) bajo la cual la lectura dice que el vehículo está detenido: el teléfono la mide con el efecto
+     * Doppler del GPS, mucho más fiable que la posición, y parado marca casi 0 aunque la posición «tiemble»...
+     */
+    const val STOP_SPEED_MS = 0.5
+
+    /** ...salvo que la posición esté a más de esta distancia del último punto (un salto tan grande no es ruido). */
+    const val STOP_MAX_JUMP_M = 50.0
+
+    /** Cuánto debe alejarse una lectura del último punto de la ruta para contar como movimiento, según el error que declara. */
+    fun moveThreshold(accuracyM: Float?): Double =
+        maxOf(MIN_MOVE_M, minOf((accuracyM ?: 0f) * ACCURACY_FACTOR, MAX_THRESHOLD_M))
+
+    /** ¿Esa distancia desde el último punto de la ruta es movimiento real y no el «temblor» del GPS con el vehículo detenido? */
+    fun hasMoved(meters: Double, accuracyM: Float?, speedMs: Float?): Boolean {
+        if (meters <= moveThreshold(accuracyM)) return false
+        return !(speedMs != null && speedMs < STOP_SPEED_MS && meters < STOP_MAX_JUMP_M)
+    }
+
     /**
      * Holgura en metros alrededor del borde de la zona: el perímetro se dibuja a mano y el GPS tiene su error. Es la misma que usa
      * el servidor (`ZoneCoverage::TOLERANCE_M`) para calcular cuánto del recorrido se hizo dentro de la zona.

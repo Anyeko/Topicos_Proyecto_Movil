@@ -132,6 +132,102 @@ class TrackingControllerTest {
         assertEquals(7, repo.batches.single().size)
     }
 
+    // ---- Cuándo se envía: un vehículo detenido también tiene que verse en el panel y en la app de los vecinos ----------------------
+
+    /** Un recorrido que empezó en t0 y cuyo reloj controla la prueba (todo en milisegundos desde t0). */
+    private fun startedAtT0(repo: FakeRepository) =
+        TrackingController(repo).also { it.begin(tourId = 9, programmingId = 3, title = "Zona Norte", startedAtMillis = t0, nowMillis = t0) }
+
+    /** El teléfono quieto: la misma posición (con el «temblor» del GPS dentro del umbral) en cada lectura. */
+    private fun parked(atSeconds: Int) =
+        GeoPoint(-6.7835, -79.8466, accuracy = 5f, speedMs = 0f, timeMillis = t0 + atSeconds * 1_000L)
+
+    @Test
+    fun `un vehiculo detenido con pocos puntos igual se envia a los 10 segundos`() = runTest {
+        val repo = FakeRepository()
+        val c = startedAtT0(repo)
+        c.onPoint(parked(5), nowMillis = t0 + 5_000)    // la primera lectura es la salida del camión
+        c.onPoint(parked(10), nowMillis = t0 + 10_000)  // quieto: no suma otro punto
+
+        assertEquals(1, c.state.value.pointsCount)
+        assertFalse("con un solo punto aún no toca", c.shouldFlush(t0 + 9_999))
+        assertTrue(c.shouldFlush(t0 + 10_000))
+
+        assertTrue(c.sendDue(t0 + 10_000))
+        assertEquals("el panel ya sabe dónde está", 1, repo.batches.single().size)
+        assertFalse(c.shouldFlush(t0 + 11_000))
+    }
+
+    @Test
+    fun `quieto sin puntos nuevos avisa que sigue aqui cada 30 segundos`() = runTest {
+        val repo = FakeRepository()
+        val c = startedAtT0(repo)
+        c.onPoint(parked(5), nowMillis = t0 + 5_000)
+        assertTrue(c.sendDue(t0 + 10_000))               // el punto de salida
+
+        // Pasan lecturas iguales: no hay nada nuevo, pero a los 30 s del último envío manda la última lectura.
+        c.onPoint(parked(35), nowMillis = t0 + 35_000)
+        assertFalse(c.shouldFlush(t0 + 39_999))
+        assertTrue(c.shouldFlush(t0 + 40_000))
+        assertTrue(c.sendDue(t0 + 40_000))
+
+        assertEquals(2, repo.batches.size)
+        val ping = repo.batches.last().single()
+        assertEquals(-6.7835, ping.latitude, 0.0)
+        assertEquals(-79.8466, ping.longitude, 0.0)
+        assertFalse("y vuelve a esperar otros 30 s", c.shouldFlush(t0 + 41_000))
+        assertTrue(c.shouldFlush(t0 + 70_000))
+    }
+
+    @Test
+    fun `en pausa no avisa que sigue aqui`() = runTest {
+        val c = startedAtT0(FakeRepository())
+        c.onPoint(parked(5), nowMillis = t0 + 5_000)
+        assertTrue(c.sendDue(t0 + 10_000))                 // el punto de salida ya se envió
+        c.pause("almuerzo", sinceMillis = t0 + 12_000)
+        c.onPoint(parked(40), nowMillis = t0 + 40_000)
+
+        assertFalse("la pausa ya le dice al sistema por qué no hay posiciones", c.shouldFlush(t0 + 600_000))
+    }
+
+    @Test
+    fun `sin ninguna lectura o con mala senal no hay nada que avisar`() {
+        val c = startedAtT0(FakeRepository())
+        assertFalse("todavía no hay lectura", c.shouldFlush(t0 + 600_000))
+
+        c.onPoint(parked(5).copy(accuracy = 250f), nowMillis = t0 + 5_000)
+        assertFalse("una lectura con 250 m de error no sirve", c.shouldFlush(t0 + 600_000))
+    }
+
+    @Test
+    fun `si falla el aviso de que sigue aqui lo marca y reintenta en la siguiente lectura`() = runTest {
+        val repo = FakeRepository()
+        val c = startedAtT0(repo)
+        c.onPoint(parked(5), nowMillis = t0 + 5_000)
+        assertTrue(c.sendDue(t0 + 10_000))
+
+        repo.offline = true
+        c.onPoint(parked(40), nowMillis = t0 + 40_000)
+        assertFalse(c.sendDue(t0 + 40_000))
+        assertTrue(c.state.value.uploadFailed)
+        assertTrue("sigue tocando", c.shouldFlush(t0 + 45_000))
+
+        repo.offline = false
+        assertTrue(c.sendDue(t0 + 45_000))
+        assertFalse(c.state.value.uploadFailed)
+    }
+
+    @Test
+    fun `un camion en marcha envia cada 10 segundos y no cada seis puntos`() = runTest {
+        val repo = FakeRepository()
+        val c = startedAtT0(repo)
+        c.onPoint(point(1), nowMillis = t0 + 5_000)
+        c.onPoint(point(2), nowMillis = t0 + 10_000)
+
+        assertTrue(c.sendDue(t0 + 10_000))
+        assertEquals(2, repo.batches.single().size)
+    }
+
     /** Una lectura en Mountain View: la posición guardada que a veces entrega primero el emulador (o un GPS sin señal). */
     private fun staleFix(i: Int) = GeoPoint(37.4219983, -122.084, accuracy = 5f, speedMs = null, timeMillis = t0 + i * 5_000L)
 
@@ -470,5 +566,71 @@ class TrackingControllerTest {
         assertEquals(0, s.pointsCount)
         assertTrue(s.trail.isEmpty())
         assertFalse(c.shouldFlush())
+    }
+
+    // ---- Vehículo detenido -----------------------------------------------------------------------------------------------
+
+    /** Una lectura [meters] al norte del origen (111 320 m por grado de latitud) en el tick [i]. */
+    private fun north(meters: Double, i: Int, accuracy: Float? = 5f, speedMs: Float? = null) =
+        GeoPoint(-6.7835 + meters / 111_320.0, -79.8466, accuracy, speedMs, t0 + i * 5_000L)
+
+    @Test
+    fun `detenido con el GPS temblando no suma puntos ni distancia ni envia nada`() {
+        val c = started()
+        assertTrue(c.onPoint(north(0.0, 0, accuracy = 10f)))
+
+        // Una hora parado: el teléfono «camina» hasta 9 m a cada lado del punto real.
+        val jitter = listOf(6.0, -5.0, 8.0, -7.0, 4.0, 9.0, -6.0, 3.0, -9.0, 7.0)
+        repeat(60) { assertFalse(c.onPoint(north(jitter[it % jitter.size], it + 1, accuracy = 10f))) }
+
+        val s = c.state.value
+        assertEquals(1, s.pointsCount)
+        assertEquals(0.0, s.distanceM, 0.0)
+        assertEquals(1, s.trail.size)
+        assertFalse(c.shouldFlush())
+        // Aun así se sigue marcando dónde cree el teléfono que está.
+        assertEquals(t0 + 60 * 5_000L, s.fix!!.timeMillis)
+        assertEquals(GpsStatus.OK, s.gps)
+    }
+
+    @Test
+    fun `detenido la velocidad que se muestra es la del GPS y no la del temblor`() {
+        val c = started()
+        c.onPoint(north(0.0, 0))
+        c.onPoint(north(9.0, 1, speedMs = 0f))
+        assertEquals(0.0, c.state.value.speedKmh, 0.0)
+        assertEquals(1, c.state.value.pointsCount)
+    }
+
+    @Test
+    fun `un avance lento se registra al sumar el umbral y no se pierde`() {
+        val c = started()
+        c.onPoint(north(0.0, 0))
+        // Cinco metros por lectura con 5 m de error (umbral 12,5 m): se compara con el último punto guardado.
+        val kept = (1..9).map { c.onPoint(north(it * 5.0, it)) }
+        assertEquals(listOf(false, false, true, false, false, true, false, false, true), kept)
+        assertEquals(4, c.state.value.pointsCount)
+        assertEquals(45.0, c.state.value.distanceM, 0.5)
+    }
+
+    @Test
+    fun `un vehiculo que se mueve registra cada lectura aunque sean pocas`() {
+        val c = started()
+        // 30 m cada 5 s (22 km/h) con 5 m de error: todas superan el umbral.
+        repeat(8) { assertTrue(c.onPoint(north(it * 30.0, it, speedMs = 6f))) }
+        assertEquals(8, c.state.value.pointsCount)
+        assertEquals(210.0, c.state.value.distanceM, 1.0)
+    }
+
+    @Test
+    fun `arrancar despues de una parada vuelve a registrar la ruta`() {
+        val c = started()
+        c.onPoint(north(0.0, 0))
+        repeat(20) { c.onPoint(north((it % 3) * 2.0, it + 1)) }
+        assertEquals(1, c.state.value.pointsCount)
+
+        assertTrue(c.onPoint(north(40.0, 30, speedMs = 5f)))
+        assertEquals(2, c.state.value.pointsCount)
+        assertEquals(40.0, c.state.value.distanceM, 1.0)
     }
 }

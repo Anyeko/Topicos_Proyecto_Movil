@@ -1,5 +1,7 @@
 package pe.gob.rsu.conductor.data.repo
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -12,6 +14,11 @@ import pe.gob.rsu.conductor.data.model.Account
 import pe.gob.rsu.conductor.data.model.Citizen
 import pe.gob.rsu.conductor.data.model.CitizenProgramming
 import pe.gob.rsu.conductor.data.model.CitizenTourSummary
+import pe.gob.rsu.conductor.data.model.CommentList
+import pe.gob.rsu.conductor.data.model.CommentLocation
+import pe.gob.rsu.conductor.data.model.CommentSent
+import pe.gob.rsu.conductor.data.model.DeviceRegistration
+import pe.gob.rsu.conductor.data.model.DeviceRequest
 import pe.gob.rsu.conductor.data.model.FinishRequest
 import pe.gob.rsu.conductor.data.model.HistoryResponse
 import pe.gob.rsu.conductor.data.model.Incident
@@ -28,6 +35,8 @@ import pe.gob.rsu.conductor.data.model.RegisterRequest
 import pe.gob.rsu.conductor.data.model.Tour
 import pe.gob.rsu.conductor.data.model.TourDetail
 import pe.gob.rsu.conductor.data.model.TourFollow
+import pe.gob.rsu.conductor.data.model.TruckAlertRequest
+import pe.gob.rsu.conductor.data.model.TruckAlertState
 import pe.gob.rsu.conductor.data.model.TrackPoint
 import pe.gob.rsu.conductor.data.model.Zone
 import pe.gob.rsu.conductor.data.model.ZoneRequest
@@ -80,6 +89,44 @@ class RemoteRepository(private val api: RsuApi, private val session: SessionStor
 
     override suspend fun rate(tourId: Long, stars: Int, comment: String): RatingSummary =
         call { api.rateTour(tourId, RatingRequest(stars, comment.trim().ifEmpty { null })).data }
+
+    override suspend fun registerDevice(token: String): DeviceRegistration = call { api.registerDevice(DeviceRequest(token)).data }
+
+    override suspend fun unregisterDevice(token: String) {
+        call { api.unregisterDevice(DeviceRequest(token)) }
+    }
+
+    override suspend fun truckAlert(): TruckAlertState = call { api.truckAlert().data }
+
+    override suspend fun setTruckAlert(latitude: Double, longitude: Double, radiusM: Int): TruckAlertState =
+        call { api.setTruckAlert(TruckAlertRequest(latitude, longitude, radiusM)).data }
+
+    override suspend fun cancelTruckAlert(): TruckAlertState = call { api.cancelTruckAlert().data }
+
+    override suspend fun comments(): CommentList = call { api.citizenComments() }
+
+    override suspend fun sendComment(body: String, photos: List<ByteArray>, clientId: String, location: CommentLocation?): CommentSent = call {
+        api.sendComment(
+            buildList {
+                add(MultipartBody.Part.createFormData("body", body.trim()))
+                add(MultipartBody.Part.createFormData("client_uuid", clientId))
+                // Siete decimales y punto decimal siempre (nunca notación científica ni coma): es lo que valida el servidor.
+                if (location != null) {
+                    add(MultipartBody.Part.createFormData("latitude", String.format(Locale.US, "%.7f", location.latitude)))
+                    add(MultipartBody.Part.createFormData("longitude", String.format(Locale.US, "%.7f", location.longitude)))
+                    location.accuracy?.let { add(MultipartBody.Part.createFormData("accuracy", it.toString())) }
+                }
+                photos.forEachIndexed { i, bytes ->
+                    add(MultipartBody.Part.createFormData("images[]", "foto${i + 1}.jpg", bytes.toRequestBody("image/jpeg".toMediaType())))
+                }
+            },
+        )
+    }
+
+    override suspend fun commentImage(commentId: Long, imageId: Long): ByteArray = call {
+        // El cuerpo se lee fuera del hilo principal y siempre se cierra, haya foto o no.
+        withContext(Dispatchers.IO) { api.commentImage(commentId, imageId).use { it.bytes() } }
+    }
 
     // ---- Personal de calle ----------------------------------------------------------------------------------------------
 
